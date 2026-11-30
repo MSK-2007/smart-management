@@ -1,0 +1,29 @@
+{
+  "name": "smart-queue-2",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Smart Queue 2.0 - Enterprise Multi-tenant Queue Management System",
+  "scripts": {
+    "build:shared": "cd shared && npm run build",
+    "build:backend": "cd backend && npm run build",
+    "build:frontend": "cd frontend && npm run build",
+    "build": "npm run build:shared && npm run build:backend && npm run build:frontend",
+    "test:shared": "cd shared && npm test",
+    "test:backend": "cd backend && npm test",
+    "test": "npm run test:shared && npm run test:backend",
+    "dev:backend": "cd backend && npm start",
+    "dev:frontend": "cd frontend && npm run dev",
+    "start": "cd backend && npm start"
+  },
+  "keywords": [
+    "queue-management",
+    "smart-queue",
+    "enterprise",
+    "supabase",
+    "react",
+    "express",
+    "typescript"
+  ],
+  "author": "Smart Queue Team",
+  "license": "UNLICENSED"
+}
