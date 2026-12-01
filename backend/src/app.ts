@@ -10,6 +10,9 @@ import { errorHandler } from './middleware/errorHandler.js';
 export function createApp(): Express {
   const app = express();
 
+  // Trust single reverse-proxy hop (Vercel Edge) for accurate client IP in rate limiting
+  app.set('trust proxy', 1);
+
   // 1. Security Headers via Helmet
   app.use(
     helmet({

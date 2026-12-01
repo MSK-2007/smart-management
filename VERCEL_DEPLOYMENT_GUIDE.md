@@ -39,27 +39,34 @@ git commit -m "feat: complete Smart Queue 2.0 deployment readiness"
 git push origin main
 ```
 
-### Step 2: Import Project in Vercel
+### Step 2: Import Project in Vercel (Single-Project Monorepo)
 1. Log in to Vercel dashboard and click **Add New... -> Project**.
-2. Select your `smart-queue-2` repository.
-3. In **Build & Development Settings**:
-   - **Framework Preset:** Vite
-   - **Build Command:** `npm run build`
-   - **Output Directory:** `frontend/dist`
-   - **Install Command:** `npm install`
+2. Select your `MSK-2007/smart-management` repository.
+3. In **Project Settings**:
+   - **Root Directory:** `./` (keep repository root — do **not** select `frontend` or `backend`)
+   - **Framework Preset:** `Other` (leave build/install/output overrides unset so `vercel.json` controls them)
+   - **`vercel.json` handles:**
+     - **Install Command:** `npm ci --prefix shared && npm ci --prefix backend && npm ci --prefix frontend`
+     - **Build Command:** `npm run build`
+     - **Output Directory:** `frontend/dist`
+     - **Rewrites:** `/api/(.*)` → `/api` (Express serverless function) and `/((?!api/).*)` → `/index.html` (SPA fallback, preventing `/api/*` requests from falling through to the SPA)
 
 ### Step 3: Configure Environment Variables in Vercel
-Under **Settings -> Environment Variables**, add:
-- `NODE_ENV`: `production`
-- `SUPABASE_URL`: `https://<your-project-id>.supabase.co`
-- `SUPABASE_ANON_KEY`: `<your-supabase-anon-key>`
-- `SUPABASE_SERVICE_ROLE_KEY`: `<your-supabase-service-role-key>`
-- `CORS_ORIGIN`: `https://<your-vercel-domain>.vercel.app`
-- `API_PREFIX`: `/api/v1`
-- `VITE_SUPABASE_URL`: `https://<your-project-id>.supabase.co`
-- `VITE_SUPABASE_ANON_KEY`: `<your-supabase-anon-key>`
-- `VITE_API_URL`: `https://<your-vercel-domain>.vercel.app/api/v1`
+Under **Settings -> Environment Variables**, configure:
 
+**Server-Side Only (Never prefix with `VITE_`):**
+- `SUPABASE_URL`: `https://<your-project-id>.supabase.co`
+- `SUPABASE_ANON_KEY`: `<your-supabase-publishable-key>`
+- `SUPABASE_SERVICE_ROLE_KEY`: `<your-supabase-secret-key>` *(strictly server-side; never expose to frontend)*
+- `CORS_ORIGIN`: Explicit comma-separated allowed origins for Production and Preview deployments (e.g., `https://<your-app>.vercel.app,https://<your-preview-url>.vercel.app`). Do **not** use `CORS_ORIGIN=*` in production.
+- `API_PREFIX`: `/api/v1`
+
+**Frontend Client Variables (Public / Publishable Only):**
+- `VITE_SUPABASE_URL`: `https://<your-project-id>.supabase.co`
+- `VITE_SUPABASE_ANON_KEY`: `<your-supabase-publishable-key>` *(publishable key only)*
+- `VITE_API_URL`: `/api/v1` *(recommended: same-origin requests to the Vercel serverless API)*
+
+> **Note:** Vercel automatically manages `NODE_ENV`; do not unnecessarily override it in Environment Variables.
 *(See `ENVIRONMENT_VARIABLES.md` for full parameter definitions)*
 
 ### Step 4: Deploy and Verify
