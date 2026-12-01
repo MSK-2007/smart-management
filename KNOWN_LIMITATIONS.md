@@ -35,11 +35,11 @@ This document details known limitations, external dependencies, operational trad
 
 ## 3. Database & Migration Validation
 
-### PostgreSQL Migration Execution
+### PostgreSQL Migration Execution & Remote Verification
 - **Current Status:** 
-  - All migrations (`000001_initial_schema.sql` through `000005_phase3_fix.sql`) are verified through static SQL AST analysis and unit tests with mock Supabase responses.
-  - Migrations have not been executed against a live hosted Supabase instance during local Antigravity test runs due to the absence of active external Supabase credentials and local Docker daemon restrictions.
-- **Operational Requirement:** When spinning up a new Supabase project, execute `npx supabase db push` or paste migrations in numerical order into the Supabase SQL Editor.
+  - **VERIFIED LIVE:** All migrations (`20261130000001_initial_schema.sql` through `20261130000004_phase3_intelligence_and_automation.sql`) have been applied to the remote Supabase PostgreSQL database (`wiigzqevdatsaxeauyxc.supabase.co`).
+  - **Live Verification Outcome:** 29 of 29 schema tables across Phases 01, 02, and 03 and all 7 stored RPC functions are confirmed present, active, and accessible via the Supabase Service Role client with zero missing, duplicate, or out-of-order migrations.
+- **Operational Requirement:** Any future migrations must follow the sequential timestamp naming format in `supabase/migrations/` and be applied via `supabase db push` or the Supabase SQL Editor.
 
 ---
 

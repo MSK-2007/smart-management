@@ -249,7 +249,7 @@ export class QueueEngine {
         services(id, name, prefix, estimated_duration_minutes),
         departments(id, name),
         customers(id, full_name, phone, email),
-        counters(id, name, number)
+        counters!queue_tickets_counter_id_fkey(id, name, number)
       `,
         { count: 'exact' }
       )
@@ -291,8 +291,25 @@ export class QueueEngine {
    * Concurrency-safe atomic operation to call the next customer.
    * Utilizes row locking / SKIP LOCKED to guarantee no two staff members ever receive the same ticket.
    */
-  async callNextTicket(counterId: string, staffId: string, actor: AuthenticatedUser): Promise<QueueTicket | null> {
+  async callNextTicket(
+    counterId: string,
+    staffUserId: string,
+    actor: AuthenticatedUser,
+    retryCount = 0
+  ): Promise<QueueTicket | null> {
+    if (retryCount >= 3) {
+      throw new AppError('Queue concurrency conflict: please retry calling next ticket', 409);
+    }
+
     const supabase = getSupabaseAdmin();
+
+    // Resolve staff.id (FK to public.staff.id) from user_id; null if admin/manager without a staff row
+    const { data: staffRow } = await supabase
+      .from('staff')
+      .select('id')
+      .eq('user_id', staffUserId)
+      .maybeSingle();
+    const resolvedStaffId: string | null = staffRow?.id ?? null;
 
     // 1. Verify counter and branch
     const { data: counter, error: counterError } = await supabase
@@ -326,7 +343,7 @@ export class QueueEngine {
     try {
       const { data: rpcTicket, error: rpcError } = await supabase.rpc('call_next_queue_ticket', {
         p_counter_id: counterId,
-        p_staff_id: staffId,
+        p_staff_id: resolvedStaffId,
         p_actor_id: actor.id,
       });
 
@@ -367,7 +384,7 @@ export class QueueEngine {
       .update({
         status: QueueTicketStatus.CALLED,
         counter_id: counterId,
-        staff_id: staffId,
+        staff_id: resolvedStaffId,
         called_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       })
@@ -376,9 +393,13 @@ export class QueueEngine {
       .select()
       .maybeSingle();
 
-    if (updateError || !updatedTicket) {
-      // Conflict: Another counter claimed this ticket; retry recursively once
-      return this.callNextTicket(counterId, staffId, actor);
+    if (updateError) {
+      throw new AppError(`Failed to call next ticket: ${updateError.message}`, 500);
+    }
+
+    if (!updatedTicket) {
+      // Conflict: Another counter claimed this ticket; retry up to 3 times
+      return this.callNextTicket(counterId, staffUserId, actor, retryCount + 1);
     }
 
     // Update counter status
@@ -922,11 +943,11 @@ export class QueueEngine {
         `
         *,
         organizations(id, name),
-        branches(id, name, code, address, phone),
+        branches(id, name, code, address_line1, city, phone),
         departments(id, name),
         services(id, name, prefix, estimated_duration_minutes),
         customers(id, user_id, full_name, phone, email),
-        counters(id, name, number),
+        counters!queue_tickets_counter_id_fkey(id, name, number),
         staff(id, employee_id, profiles(first_name, last_name))
       `
       )

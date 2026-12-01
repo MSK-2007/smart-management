@@ -67,7 +67,7 @@ export class PublicDisplayService {
         ticket_number,
         status,
         called_at,
-        counters(name, number),
+        counters!queue_tickets_counter_id_fkey(name, number),
         services(name)
       `
       )
