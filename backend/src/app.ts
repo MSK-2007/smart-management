@@ -21,12 +21,21 @@ export function createApp(): Express {
     })
   );
 
-  // 2. CORS configuration
-  const allowedOrigins = env.CORS_ORIGIN.split(',').map((o) => o.trim());
-  app.use(
+  // 2. CORS configuration (allows explicit CORS_ORIGIN entries + same-origin Vercel deployments)
+  const allowedOrigins = env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean);
+  app.use((req, res, next) => {
+    const host = req.headers.host;
+    const sameOriginHttps = host ? `https://${host}` : null;
+    const sameOriginHttp = host ? `http://${host}` : null;
     cors({
       origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-        if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+        if (
+          !origin ||
+          allowedOrigins.includes('*') ||
+          allowedOrigins.includes(origin) ||
+          (sameOriginHttps && origin === sameOriginHttps) ||
+          (sameOriginHttp && origin === sameOriginHttp)
+        ) {
           callback(null, true);
         } else {
           callback(new Error(`Origin ${origin} not allowed by CORS`));
@@ -35,8 +44,8 @@ export function createApp(): Express {
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
-    })
-  );
+    })(req, res, next);
+  });
 
   // 3. Request Logging
   if (env.NODE_ENV !== 'test') {

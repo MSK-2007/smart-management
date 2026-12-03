@@ -1,46 +1,48 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.js';
 import { api } from '../../lib/api.js';
+import { CustomerNavbar } from '../../components/layout/CustomerNavbar.js';
 import { Button } from '../../components/ui/Button.js';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/Card.js';
 import { Input } from '../../components/ui/Input.js';
 import { Select } from '../../components/ui/Select.js';
 import { Badge } from '../../components/ui/Badge.js';
 import {
-  Ticket,
   Building2,
-  Layers,
   ArrowRight,
   ArrowLeft,
   CheckCircle2,
   Clock,
-  User,
-  Phone,
-  Mail,
-  AlertTriangle,
+  AlertCircle,
+  Loader2,
 } from 'lucide-react';
 import { Branch, Department, Service, PriorityLevel } from '@smart-queue/shared';
+
+interface CatalogBranch extends Branch {
+  organizations?: { id: string; name: string; code: string } | null;
+}
 
 export function WalkInBookingPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
   const [step, setStep] = useState<number>(1);
-  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isLoadingBranches, setIsLoadingBranches] = useState<boolean>(true);
+  const [isLoadingDepts, setIsLoadingDepts] = useState<boolean>(false);
+  const [isLoadingServices, setIsLoadingServices] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Data states
-  const [branches, setBranches] = useState<Branch[]>([]);
+  const [branches, setBranches] = useState<CatalogBranch[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [services, setServices] = useState<Service[]>([]);
 
-  // Selection states
+  const [selectedOrgId, setSelectedOrgId] = useState<string>('');
   const [selectedBranchId, setSelectedBranchId] = useState<string>('');
   const [selectedDeptId, setSelectedDeptId] = useState<string>('');
   const [selectedServiceId, setSelectedServiceId] = useState<string>('');
 
-  // Form states
   const [fullName, setFullName] = useState<string>(
     user ? `${user.profile?.first_name || ''} ${user.profile?.last_name || ''}`.trim() : ''
   );
@@ -49,381 +51,417 @@ export function WalkInBookingPage() {
   const [priorityLevel, setPriorityLevel] = useState<PriorityLevel>(PriorityLevel.REGULAR);
   const [notes, setNotes] = useState<string>('');
 
-  // Load branches
   useEffect(() => {
     async function loadBranches() {
+      setIsLoadingBranches(true);
+      setError(null);
       try {
-        const res = await api.get<Branch[]>('/branches');
+        const res = await api.get<CatalogBranch[]>('/branches');
         if (res.success && res.data) {
           setBranches(res.data.filter((b) => b.is_active));
         }
       } catch (err: any) {
-        setError(err.message || 'Failed to load branches');
+        setError(err?.message || 'Unable to load available hospitals and branches.');
+      } finally {
+        setIsLoadingBranches(false);
       }
     }
     loadBranches();
   }, []);
 
-  // When branch changes, load departments
   useEffect(() => {
     if (!selectedBranchId) {
       setDepartments([]);
+      setSelectedDeptId('');
       return;
     }
     async function loadDepartments() {
+      setIsLoadingDepts(true);
+      setError(null);
       try {
-        const res = await api.get<Department[]>(`/departments?branchId=${selectedBranchId}`);
+        const res = await api.get<Department[]>(`/departments/branch/${selectedBranchId}`);
         if (res.success && res.data) {
           setDepartments(res.data.filter((d) => d.is_active));
         }
       } catch (err: any) {
-        setError(err.message || 'Failed to load departments');
+        setError(err?.message || 'Unable to load departments for this branch.');
+      } finally {
+        setIsLoadingDepts(false);
       }
     }
     loadDepartments();
   }, [selectedBranchId]);
 
-  // When department changes, load services
   useEffect(() => {
     if (!selectedDeptId) {
       setServices([]);
+      setSelectedServiceId('');
       return;
     }
     async function loadServices() {
+      setIsLoadingServices(true);
+      setError(null);
       try {
         const res = await api.get<Service[]>(`/departments/${selectedDeptId}/services`);
         if (res.success && res.data) {
           setServices(res.data.filter((s) => s.is_active));
         }
-      } catch {
-        // Fallback: fetch services from branch
-        setServices([
-          {
-            id: 'general-service',
-            organization_id: '',
-            department_id: selectedDeptId,
-            name: 'General Inquiries',
-            code: 'GEN',
-            prefix: 'A',
-            estimated_duration_minutes: 15,
-            max_daily_tickets: 0,
-            is_active: true,
-            created_at: '',
-            updated_at: '',
-          },
-        ]);
+      } catch (err: any) {
+        setError(err?.message || 'Unable to load services for this department.');
+      } finally {
+        setIsLoadingServices(false);
       }
     }
     loadServices();
   }, [selectedDeptId]);
+
+  // Distinct organizations derived from active branches
+  const organizations = Array.from(
+    new Map(
+      branches
+        .filter((b) => b.organizations?.id)
+        .map((b) => [b.organizations!.id, b.organizations!])
+    ).values()
+  );
+
+  const filteredBranches = selectedOrgId
+    ? branches.filter((b) => b.organization_id === selectedOrgId)
+    : branches;
 
   const selectedBranch = branches.find((b) => b.id === selectedBranchId);
   const selectedDept = departments.find((d) => d.id === selectedDeptId);
   const selectedService = services.find((s) => s.id === selectedServiceId);
 
   const handleSubmit = async () => {
-    if (!selectedBranchId || !selectedServiceId || !fullName || !phone) {
-      setError('Please fill in all required fields');
+    if (!selectedBranchId || !selectedServiceId || !fullName.trim() || !phone.trim()) {
+      setError('Please complete all required fields before generating a token.');
       return;
     }
 
-    setIsLoading(true);
+    setIsSubmitting(true);
     setError(null);
     try {
       const res = await api.post<any>('/queue/tickets', {
+        organizationId: selectedBranch?.organization_id,
         branchId: selectedBranchId,
         departmentId: selectedDeptId || undefined,
         serviceId: selectedServiceId,
-        fullName,
-        phone,
-        email: email || undefined,
+        fullName: fullName.trim(),
+        phone: phone.trim(),
+        email: email.trim() || null,
         priorityLevel,
-        notes: notes || undefined,
-        isAppointment: false,
+        notes: notes.trim() || null,
       });
 
       if (res.success && res.data) {
         localStorage.setItem('sq_active_ticket_id', res.data.id);
         navigate(`/customer/ticket/${res.data.id}`);
-      } else {
-        throw new Error(res.error || 'Failed to issue ticket');
       }
     } catch (err: any) {
-      setError(err.message || 'Error generating token');
+      setError(err?.message || 'Failed to generate queue token.');
     } finally {
-      setIsLoading(false);
+      setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 py-10 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-2xl mx-auto">
-        {/* Progress Indicator */}
-        <div className="mb-8">
-          <button
-            onClick={() => (step > 1 ? setStep(step - 1) : navigate('/customer'))}
-            className="flex items-center text-sm font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 mb-4"
-          >
-            <ArrowLeft className="w-4 h-4 mr-1" />
-            {step > 1 ? 'Previous Step' : 'Back to Dashboard'}
-          </button>
-          <div className="flex items-center justify-between">
-            {['Branch', 'Service', 'Details', 'Confirm'].map((label, idx) => (
-              <div key={label} className="flex flex-col items-center flex-1">
-                <div
-                  className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm mb-1 ${
-                    step === idx + 1
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
-                      : step > idx + 1
-                      ? 'bg-emerald-500 text-white'
-                      : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
-                  }`}
-                >
-                  {step > idx + 1 ? <CheckCircle2 className="w-5 h-5" /> : idx + 1}
-                </div>
-                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">{label}</span>
-              </div>
+    <div className="min-h-screen bg-background">
+      <CustomerNavbar />
+
+      <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 space-y-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <Link
+              to="/customer"
+              className="inline-flex items-center text-xs font-medium text-muted-foreground hover:text-foreground mb-1"
+            >
+              <ArrowLeft className="mr-1 h-3.5 w-3.5" />
+              Back to Portal
+            </Link>
+            <h1 className="text-xl font-semibold tracking-tight text-foreground">
+              Join Walk-In Queue
+            </h1>
+          </div>
+          <div className="flex items-center gap-1.5 text-xs">
+            {[1, 2, 3].map((s) => (
+              <span
+                key={s}
+                className={`inline-flex h-6 w-6 items-center justify-center rounded-full font-medium tabular-nums ${
+                  step >= s
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-muted text-muted-foreground'
+                }`}
+              >
+                {s}
+              </span>
             ))}
           </div>
         </div>
 
         {error && (
-          <div className="mb-6 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-600 text-sm flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-            {error}
+          <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
           </div>
         )}
 
-        {/* STEP 1: SELECT BRANCH */}
-        {step === 1 && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-xl flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-blue-600" />
-                Select Branch Location
-              </CardTitle>
-              <CardDescription>Choose the branch you are currently visiting or wish to join</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-1 gap-3">
-                {branches.length === 0 ? (
-                  <div className="text-center py-8 text-slate-500">Loading branches...</div>
-                ) : (
-                  branches.map((b) => (
-                    <div
-                      key={b.id}
-                      onClick={() => setSelectedBranchId(b.id)}
-                      className={`p-4 rounded-xl border-2 cursor-pointer transition-all ${
-                        selectedBranchId === b.id
-                          ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/20 shadow-sm'
-                          : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <h4 className="font-bold text-slate-900 dark:text-white">{b.name}</h4>
-                          <p className="text-xs text-slate-500">{b.address_line1 || 'Central Location'}</p>
-                        </div>
-                        <Badge variant="outline">{b.code}</Badge>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-              <Button
-                className="w-full mt-4 bg-blue-600 hover:bg-blue-700"
-                disabled={!selectedBranchId}
-                onClick={() => setStep(2)}
-              >
-                Continue to Service Selection
-                <ArrowRight className="w-4 h-4 ml-2" />
-              </Button>
-            </CardContent>
-          </Card>
-        )}
+        <Card className="border-border">
+          <CardHeader className="pb-4 border-b border-border">
+            <CardTitle className="text-base font-semibold">
+              {step === 1 && 'Step 1: Select Location & Service'}
+              {step === 2 && 'Step 2: Visitor Details'}
+              {step === 3 && 'Step 3: Review & Confirm Token'}
+            </CardTitle>
+            <CardDescription className="text-xs">
+              {step === 1 && 'Choose the hospital/organization, branch, department, and service'}
+              {step === 2 && 'Provide your contact information for live turn alerts'}
+              {step === 3 && 'Verify your selection before joining the live queue'}
+            </CardDescription>
+          </CardHeader>
 
-        {/* STEP 2: SELECT DEPARTMENT & SERVICE */}
-        {step === 2 && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-xl flex items-center gap-2">
-                <Layers className="w-5 h-5 text-blue-600" />
-                Select Department & Service
-              </CardTitle>
-              <CardDescription>Which service desk do you need to visit today?</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-5">
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">Department</label>
-                <Select
-                  value={selectedDeptId}
-                  onChange={(e) => setSelectedDeptId(e.target.value)}
-                  options={departments.map((d) => ({ label: d.name, value: d.id }))}
-                  placeholder="Select a department"
-                />
-              </div>
-
-              {selectedDeptId && (
-                <div className="space-y-2">
-                  <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">Service Category</label>
-                  <div className="grid grid-cols-1 gap-3">
-                    {services.map((s) => (
-                      <div
-                        key={s.id}
-                        onClick={() => setSelectedServiceId(s.id)}
-                        className={`p-4 rounded-xl border-2 cursor-pointer transition-all ${
-                          selectedServiceId === s.id
-                            ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/20 shadow-sm'
-                            : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <h4 className="font-bold text-slate-900 dark:text-white">{s.name}</h4>
-                            <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
-                              <Clock className="w-3.5 h-3.5" />
-                              Estimated: ~{s.estimated_duration_minutes || 15} mins
-                            </p>
-                          </div>
-                          <Badge variant="primary">{s.prefix}</Badge>
-                        </div>
-                      </div>
-                    ))}
+          <CardContent className="pt-6 space-y-5">
+            {step === 1 && (
+              <>
+                {isLoadingBranches ? (
+                  <div className="flex items-center justify-center py-12 text-xs text-muted-foreground gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Loading hospitals and branches...
                   </div>
+                ) : branches.length === 0 ? (
+                  <div className="rounded-md border border-dashed border-border p-8 text-center space-y-2">
+                    <Building2 className="mx-auto h-7 w-7 text-muted-foreground" />
+                    <p className="text-sm font-medium text-foreground">
+                      No Active Branches Configured
+                    </p>
+                    <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                      No hospitals or service branches have been set up in the system yet. An administrator must create an organization, branch, department, and service before walk-in tokens can be issued.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {organizations.length > 1 && (
+                      <Select
+                        label="Organization / Hospital"
+                        value={selectedOrgId}
+                        onChange={(e) => {
+                          setSelectedOrgId(e.target.value);
+                          setSelectedBranchId('');
+                          setSelectedDeptId('');
+                          setSelectedServiceId('');
+                        }}
+                        options={[
+                          { label: 'All Organizations', value: '' },
+                          ...organizations.map((o) => ({ label: o.name, value: o.id })),
+                        ]}
+                      />
+                    )}
+
+                    <Select
+                      label="Branch Location"
+                      value={selectedBranchId}
+                      onChange={(e) => {
+                        setSelectedBranchId(e.target.value);
+                        setSelectedDeptId('');
+                        setSelectedServiceId('');
+                      }}
+                      options={[
+                        { label: 'Select a branch...', value: '' },
+                        ...filteredBranches.map((b) => ({
+                          label: `${b.name}${b.city ? ` — ${b.city}` : ''}${b.organizations?.name ? ` (${b.organizations.name})` : ''}`,
+                          value: b.id,
+                        })),
+                      ]}
+                    />
+
+                    {selectedBranchId && (
+                      isLoadingDepts ? (
+                        <div className="text-xs text-muted-foreground flex items-center gap-2 py-2">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          Loading departments...
+                        </div>
+                      ) : departments.length === 0 ? (
+                        <div className="rounded-md border border-dashed border-border p-4 text-xs text-muted-foreground">
+                          No active departments found for this branch.
+                        </div>
+                      ) : (
+                        <Select
+                          label="Department"
+                          value={selectedDeptId}
+                          onChange={(e) => {
+                            setSelectedDeptId(e.target.value);
+                            setSelectedServiceId('');
+                          }}
+                          options={[
+                            { label: 'Select a department...', value: '' },
+                            ...departments.map((d) => ({ label: d.name, value: d.id })),
+                          ]}
+                        />
+                      )
+                    )}
+
+                    {selectedDeptId && (
+                      isLoadingServices ? (
+                        <div className="text-xs text-muted-foreground flex items-center gap-2 py-2">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          Loading services...
+                        </div>
+                      ) : services.length === 0 ? (
+                        <div className="rounded-md border border-dashed border-border p-4 text-xs text-muted-foreground">
+                          No active services found in this department.
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <label className="text-sm font-medium text-foreground">Service</label>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {services.map((svc) => (
+                              <button
+                                key={svc.id}
+                                type="button"
+                                onClick={() => setSelectedServiceId(svc.id)}
+                                className={`rounded-md border p-3 text-left transition-colors ${
+                                  selectedServiceId === svc.id
+                                    ? 'border-primary bg-primary/5'
+                                    : 'border-border hover:bg-muted/50'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between">
+                                  <span className="text-sm font-medium text-foreground">
+                                    {svc.name}
+                                  </span>
+                                  <Badge variant="outline" className="text-[10px] font-mono">
+                                    {svc.prefix}
+                                  </Badge>
+                                </div>
+                                <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
+                                  <Clock className="h-3 w-3" />
+                                  ~{svc.estimated_duration_minutes} min avg service
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )
+                    )}
+                  </div>
+                )}
+
+                <div className="flex justify-end pt-2">
+                  <Button
+                    size="sm"
+                    disabled={!selectedBranchId || !selectedServiceId}
+                    onClick={() => setStep(2)}
+                  >
+                    Continue
+                    <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                  </Button>
                 </div>
-              )}
+              </>
+            )}
 
-              <Button
-                className="w-full mt-4 bg-blue-600 hover:bg-blue-700"
-                disabled={!selectedServiceId}
-                onClick={() => setStep(3)}
-              >
-                Continue to Customer Details
-                <ArrowRight className="w-4 h-4 ml-2" />
-              </Button>
-            </CardContent>
-          </Card>
-        )}
+            {step === 2 && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <Input
+                    label="Full Name"
+                    placeholder="Enter full name"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    required
+                  />
+                  <Input
+                    label="Phone Number"
+                    placeholder="+91 98765 43210"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    required
+                  />
+                </div>
 
-        {/* STEP 3: CUSTOMER DETAILS & PRIORITY */}
-        {step === 3 && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-xl flex items-center gap-2">
-                <User className="w-5 h-5 text-blue-600" />
-                Customer Contact & Priority
-              </CardTitle>
-              <CardDescription>Enter details to receive your digital ticket notification</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <Input
-                label="Full Name *"
-                placeholder="e.g. John Doe"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-              />
-              <Input
-                label="Phone Number (for SMS token updates) *"
-                placeholder="e.g. 9876543210"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-              />
-              <Input
-                label="Email Address (Optional)"
-                type="email"
-                placeholder="e.g. john@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <Input
+                    label="Email (Optional)"
+                    type="email"
+                    placeholder="name@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                  <Select
+                    label="Priority Category"
+                    value={priorityLevel}
+                    onChange={(e) => setPriorityLevel(e.target.value as PriorityLevel)}
+                    options={[
+                      { label: 'Regular Queue', value: PriorityLevel.REGULAR },
+                      { label: 'Senior Citizen', value: PriorityLevel.SENIOR_CITIZEN },
+                      { label: 'Accessibility / Disability', value: PriorityLevel.DISABILITY },
+                      { label: 'Urgent / Critical', value: PriorityLevel.CRITICAL },
+                    ]}
+                  />
+                </div>
 
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">Priority Eligibility</label>
-                <Select
-                  value={priorityLevel}
-                  onChange={(e) => setPriorityLevel(e.target.value as PriorityLevel)}
-                  options={[
-                    { label: 'Regular Customer', value: PriorityLevel.REGULAR },
-                    { label: 'Senior Citizen (60+ years)', value: PriorityLevel.SENIOR_CITIZEN },
-                    { label: 'Persons with Disabilities (PWD)', value: PriorityLevel.DISABILITY },
-                    { label: 'Emergency Case', value: PriorityLevel.EMERGENCY },
-                  ]}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">Notes / Requests (Optional)</label>
-                <textarea
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  rows={2}
-                  placeholder="Any special assistance required..."
+                <Input
+                  label="Notes (Optional)"
+                  placeholder="Any helpful context for the counter staff"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                 />
-              </div>
 
-              <Button
-                className="w-full mt-4 bg-blue-600 hover:bg-blue-700"
-                disabled={!fullName || !phone}
-                onClick={() => setStep(4)}
-              >
-                Review & Confirm
-                <ArrowRight className="w-4 h-4 ml-2" />
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* STEP 4: REVIEW & CONFIRM */}
-        {step === 4 && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-xl flex items-center gap-2">
-                <Ticket className="w-5 h-5 text-blue-600" />
-                Confirm & Issue Queue Token
-              </CardTitle>
-              <CardDescription>Review your details before entering the live queue</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-3">
-                <div className="flex justify-between text-sm">
-                  <span className="text-slate-500">Branch:</span>
-                  <span className="font-semibold text-slate-900 dark:text-white">{selectedBranch?.name}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-slate-500">Department:</span>
-                  <span className="font-semibold text-slate-900 dark:text-white">{selectedDept?.name}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-slate-500">Service:</span>
-                  <span className="font-semibold text-blue-600">{selectedService?.name}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-slate-500">Customer Name:</span>
-                  <span className="font-semibold text-slate-900 dark:text-white">{fullName}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-slate-500">Phone:</span>
-                  <span className="font-semibold text-slate-900 dark:text-white">{phone}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-slate-500">Priority:</span>
-                  <Badge variant={priorityLevel === PriorityLevel.REGULAR ? 'default' : 'warning'}>
-                    {priorityLevel}
-                  </Badge>
+                <div className="flex justify-between pt-2">
+                  <Button variant="outline" size="sm" onClick={() => setStep(1)}>
+                    <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+                    Back
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={!fullName.trim() || !phone.trim()}
+                    onClick={() => setStep(3)}
+                  >
+                    Review Details
+                    <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                  </Button>
                 </div>
               </div>
+            )}
 
-              <Button
-                className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 text-base shadow-lg shadow-blue-500/20"
-                isLoading={isLoading}
-                onClick={handleSubmit}
-              >
-                Generate Live Token Now
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-      </div>
+            {step === 3 && (
+              <div className="space-y-4">
+                <div className="rounded-md border border-border bg-muted/40 p-4 space-y-2.5 text-sm">
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Branch</span>
+                    <span className="font-medium text-foreground">{selectedBranch?.name}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Department</span>
+                    <span className="font-medium text-foreground">{selectedDept?.name}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Service</span>
+                    <span className="font-medium text-foreground">{selectedService?.name}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Visitor</span>
+                    <span className="font-medium text-foreground">{fullName} ({phone})</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Priority</span>
+                    <Badge variant="outline">{priorityLevel}</Badge>
+                  </div>
+                </div>
+
+                <div className="flex justify-between pt-2">
+                  <Button variant="outline" size="sm" onClick={() => setStep(2)}>
+                    <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+                    Back
+                  </Button>
+                  <Button size="sm" onClick={handleSubmit} isLoading={isSubmitting}>
+                    <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
+                    Generate Queue Token
+                  </Button>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </main>
     </div>
   );
 }

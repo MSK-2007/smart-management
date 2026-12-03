@@ -5,6 +5,28 @@ import { Branch, BranchSettings } from '@smart-queue/shared';
 
 export class BranchService {
   /**
+   * List active branches for customer/kiosk catalog (optionally filtered by organizationId)
+   */
+  async listPublicBranches(organizationId?: string) {
+    const supabase = getSupabaseAdmin();
+    let query = supabase
+      .from('branches')
+      .select('id, organization_id, name, code, address_line1, city, state, country, phone, is_active, organizations(id, name, code)')
+      .eq('is_active', true)
+      .order('name');
+
+    if (organizationId) {
+      query = query.eq('organization_id', organizationId);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      throw new AppError(`Failed to fetch active branches: ${error.message}`, 500);
+    }
+    return data || [];
+  }
+
+  /**
    * List all branches for an organization
    */
   async listBranches(organizationId: string, includeInactive = false) {

@@ -3,6 +3,16 @@ import { branchService } from '../services/branchService.js';
 import { getParam } from '../utils/params.js';
 
 export class BranchController {
+  async listPublic(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const organizationId = req.query.organizationId as string | undefined;
+      const branches = await branchService.listPublicBranches(organizationId);
+      res.json({ success: true, data: branches });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async list(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const orgId = getParam(req.params.organizationId) || req.user?.organization_id;

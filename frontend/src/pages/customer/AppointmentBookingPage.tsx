@@ -1,52 +1,52 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.js';
 import { api } from '../../lib/api.js';
+import { CustomerNavbar } from '../../components/layout/CustomerNavbar.js';
 import { Button } from '../../components/ui/Button.js';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/Card.js';
 import { Input } from '../../components/ui/Input.js';
 import { Select } from '../../components/ui/Select.js';
-import { Badge } from '../../components/ui/Badge.js';
 import {
-  Calendar,
   Building2,
-  Layers,
-  Clock,
   ArrowRight,
   ArrowLeft,
   CheckCircle2,
-  User,
-  AlertTriangle,
+  AlertCircle,
+  Loader2,
 } from 'lucide-react';
 import { Branch, Department, Service } from '@smart-queue/shared';
+
+interface CatalogBranch extends Branch {
+  organizations?: { id: string; name: string; code: string } | null;
+}
 
 export function AppointmentBookingPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
   const [step, setStep] = useState<number>(1);
-  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isLoadingBranches, setIsLoadingBranches] = useState<boolean>(true);
+  const [isLoadingDepts, setIsLoadingDepts] = useState<boolean>(false);
+  const [isLoadingServices, setIsLoadingServices] = useState<boolean>(false);
+  const [isLoadingSlots, setIsLoadingSlots] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  const [isBooked, setIsBooked] = useState<boolean>(false);
+  const [bookingResult, setBookingResult] = useState<any | null>(null);
 
-  // Data states
-  const [branches, setBranches] = useState<Branch[]>([]);
+  const [branches, setBranches] = useState<CatalogBranch[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [availableSlots, setAvailableSlots] = useState<{ startTime: string; endTime: string; isAvailable: boolean }[]>([]);
-  const [isLoadingSlots, setIsLoadingSlots] = useState<boolean>(false);
 
-  // Selection states
   const [selectedBranchId, setSelectedBranchId] = useState<string>('');
   const [selectedDeptId, setSelectedDeptId] = useState<string>('');
   const [selectedServiceId, setSelectedServiceId] = useState<string>('');
 
-  // Date defaults to tomorrow
   const tomorrow = new Date(Date.now() + 86400000).toISOString().split('T')[0];
   const [appointmentDate, setAppointmentDate] = useState<string>(tomorrow);
   const [selectedSlotTime, setSelectedSlotTime] = useState<string>('');
 
-  // Contact fields
   const [fullName, setFullName] = useState<string>(
     user ? `${user.profile?.first_name || ''} ${user.profile?.last_name || ''}`.trim() : ''
   );
@@ -54,465 +54,413 @@ export function AppointmentBookingPage() {
   const [email, setEmail] = useState<string>(user?.email || '');
   const [notes, setNotes] = useState<string>('');
 
-  // Load branches
   useEffect(() => {
     async function loadBranches() {
+      setIsLoadingBranches(true);
+      setError(null);
       try {
-        const res = await api.get<Branch[]>('/branches');
+        const res = await api.get<CatalogBranch[]>('/branches');
         if (res.success && res.data) {
           setBranches(res.data.filter((b) => b.is_active));
         }
       } catch (err: any) {
-        setError(err.message || 'Failed to load branches');
+        setError(err?.message || 'Unable to load available branches.');
+      } finally {
+        setIsLoadingBranches(false);
       }
     }
     loadBranches();
   }, []);
 
-  // When branch changes, load departments
   useEffect(() => {
     if (!selectedBranchId) {
       setDepartments([]);
+      setSelectedDeptId('');
       return;
     }
     async function loadDepartments() {
+      setIsLoadingDepts(true);
       try {
-        const res = await api.get<Department[]>(`/departments?branchId=${selectedBranchId}`);
+        const res = await api.get<Department[]>(`/departments/branch/${selectedBranchId}`);
         if (res.success && res.data) {
           setDepartments(res.data.filter((d) => d.is_active));
         }
       } catch (err: any) {
-        setError(err.message || 'Failed to load departments');
+        setError(err?.message || 'Unable to load departments.');
+      } finally {
+        setIsLoadingDepts(false);
       }
     }
     loadDepartments();
   }, [selectedBranchId]);
 
-  // When department changes, load services
   useEffect(() => {
     if (!selectedDeptId) {
       setServices([]);
+      setSelectedServiceId('');
       return;
     }
     async function loadServices() {
+      setIsLoadingServices(true);
       try {
         const res = await api.get<Service[]>(`/departments/${selectedDeptId}/services`);
         if (res.success && res.data) {
           setServices(res.data.filter((s) => s.is_active));
         }
-      } catch {
-        setServices([
-          {
-            id: 'gen-consult',
-            organization_id: '',
-            department_id: selectedDeptId,
-            name: 'Consultation & Services',
-            code: 'CON',
-            prefix: 'C',
-            estimated_duration_minutes: 30,
-            max_daily_tickets: 0,
-            is_active: true,
-            created_at: '',
-            updated_at: '',
-          },
-        ]);
+      } catch (err: any) {
+        setError(err?.message || 'Unable to load services.');
+      } finally {
+        setIsLoadingServices(false);
       }
     }
     loadServices();
   }, [selectedDeptId]);
 
-  // Load slots when service and date are selected
   useEffect(() => {
     if (!selectedBranchId || !selectedServiceId || !appointmentDate) {
       setAvailableSlots([]);
       return;
     }
-
     async function loadSlots() {
       setIsLoadingSlots(true);
+      setError(null);
       try {
-        const res = await api.get<any>(
+        const res = await api.get<any[]>(
           `/appointments/slots?branchId=${selectedBranchId}&serviceId=${selectedServiceId}&date=${appointmentDate}`
         );
-        if (res.success && res.data?.slots) {
-          setAvailableSlots(res.data.slots);
+        if (res.success && res.data) {
+          setAvailableSlots(res.data);
         }
-      } catch {
-        // Fallback slots
-        setAvailableSlots([
-          { startTime: '10:00', endTime: '10:30', isAvailable: true },
-          { startTime: '10:30', endTime: '11:00', isAvailable: true },
-          { startTime: '11:00', endTime: '11:30', isAvailable: true },
-          { startTime: '11:30', endTime: '12:00', isAvailable: true },
-          { startTime: '14:00', endTime: '14:30', isAvailable: true },
-          { startTime: '14:30', endTime: '15:00', isAvailable: true },
-        ]);
+      } catch (err: any) {
+        setError(err?.message || 'Unable to load time slots for the selected date.');
       } finally {
         setIsLoadingSlots(false);
       }
     }
-
     loadSlots();
   }, [selectedBranchId, selectedServiceId, appointmentDate]);
 
   const selectedBranch = branches.find((b) => b.id === selectedBranchId);
-  const selectedDept = departments.find((d) => d.id === selectedDeptId);
-  const selectedService = services.find((s) => s.id === selectedServiceId);
 
   const handleBook = async () => {
-    if (!selectedBranchId || !selectedServiceId || !appointmentDate || !selectedSlotTime || !fullName || !phone) {
-      setError('Please fill in all required fields');
+    if (!selectedBranchId || !selectedServiceId || !appointmentDate || !selectedSlotTime || !fullName.trim() || !phone.trim()) {
+      setError('Please complete all required appointment fields.');
       return;
     }
 
-    setIsLoading(true);
+    setIsSubmitting(true);
     setError(null);
     try {
       const res = await api.post<any>('/appointments', {
+        organizationId: selectedBranch?.organization_id,
         branchId: selectedBranchId,
         departmentId: selectedDeptId || undefined,
         serviceId: selectedServiceId,
         appointmentDate,
         startTime: selectedSlotTime,
-        fullName,
-        phone,
-        email: email || undefined,
-        notes: notes || undefined,
+        fullName: fullName.trim(),
+        phone: phone.trim(),
+        email: email.trim() || null,
+        notes: notes.trim() || null,
       });
 
-      if (res.success) {
-        setIsBooked(true);
-      } else {
-        throw new Error(res.error || 'Failed to book appointment');
+      if (res.success && res.data) {
+        setBookingResult(res.data);
       }
     } catch (err: any) {
-      setError(err.message || 'Error booking appointment');
+      setError(err?.message || 'Failed to book appointment.');
     } finally {
-      setIsLoading(false);
+      setIsSubmitting(false);
     }
   };
 
-  if (isBooked) {
+  if (bookingResult) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 py-12 px-4 flex items-center justify-center">
-        <Card className="max-w-md w-full text-center p-8 shadow-xl">
-          <div className="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-600 flex items-center justify-center mx-auto mb-4">
-            <CheckCircle2 className="w-10 h-10" />
-          </div>
-          <CardTitle className="text-2xl font-bold mb-2">Appointment Confirmed!</CardTitle>
-          <CardDescription className="mb-6">
-            Your appointment has been successfully scheduled. We look forward to seeing you.
-          </CardDescription>
-
-          <div className="bg-slate-50 dark:bg-slate-900 rounded-xl p-4 text-left space-y-2 mb-6 border border-slate-200 dark:border-slate-800 text-sm">
-            <div className="flex justify-between">
-              <span className="text-slate-500">Branch:</span>
-              <span className="font-semibold">{selectedBranch?.name}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Service:</span>
-              <span className="font-semibold text-blue-600">{selectedService?.name}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Date & Time:</span>
-              <span className="font-semibold">
-                {appointmentDate} at {selectedSlotTime}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Customer:</span>
-              <span className="font-semibold">{fullName}</span>
-            </div>
-          </div>
-
-          <Button className="w-full bg-blue-600 hover:bg-blue-700" onClick={() => navigate('/customer')}>
-            Return to Customer Dashboard
-          </Button>
-        </Card>
+      <div className="min-h-screen bg-background">
+        <CustomerNavbar />
+        <main className="mx-auto max-w-lg px-4 py-12">
+          <Card className="border-border text-center">
+            <CardContent className="p-8 space-y-4">
+              <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600">
+                <CheckCircle2 className="h-6 w-6" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-lg font-semibold text-foreground">Appointment Confirmed</h2>
+                <p className="text-xs text-muted-foreground">
+                  Present your booking code at the branch desk or check in online when you arrive.
+                </p>
+              </div>
+              <div className="rounded-md border border-border bg-muted/50 py-3 px-4">
+                <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                  Booking Code
+                </div>
+                <div className="text-2xl font-mono font-bold text-foreground mt-0.5">
+                  #{bookingResult.id?.slice(0, 8).toUpperCase()}
+                </div>
+                <div className="text-xs text-muted-foreground mt-1 tabular-nums">
+                  {bookingResult.appointment_date} at {bookingResult.start_time}
+                </div>
+              </div>
+              <Button size="sm" onClick={() => navigate('/customer')} className="w-full">
+                Return to Customer Portal
+              </Button>
+            </CardContent>
+          </Card>
+        </main>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 py-10 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-2xl mx-auto">
-        {/* Progress header */}
-        <div className="mb-8">
-          <button
-            onClick={() => (step > 1 ? setStep(step - 1) : navigate('/customer'))}
-            className="flex items-center text-sm font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 mb-4"
-          >
-            <ArrowLeft className="w-4 h-4 mr-1" />
-            {step > 1 ? 'Previous Step' : 'Back to Dashboard'}
-          </button>
-          <div className="flex items-center justify-between">
-            {['Branch', 'Service', 'Date & Slot', 'Confirm'].map((label, idx) => (
-              <div key={label} className="flex flex-col items-center flex-1">
-                <div
-                  className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm mb-1 ${
-                    step === idx + 1
-                      ? 'bg-purple-600 text-white shadow-md shadow-purple-500/20'
-                      : step > idx + 1
-                      ? 'bg-emerald-500 text-white'
-                      : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
-                  }`}
-                >
-                  {step > idx + 1 ? <CheckCircle2 className="w-5 h-5" /> : idx + 1}
-                </div>
-                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">{label}</span>
-              </div>
+    <div className="min-h-screen bg-background">
+      <CustomerNavbar />
+
+      <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 space-y-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <Link
+              to="/customer"
+              className="inline-flex items-center text-xs font-medium text-muted-foreground hover:text-foreground mb-1"
+            >
+              <ArrowLeft className="mr-1 h-3.5 w-3.5" />
+              Back to Portal
+            </Link>
+            <h1 className="text-xl font-semibold tracking-tight text-foreground">
+              Schedule an Appointment
+            </h1>
+          </div>
+          <div className="flex items-center gap-1.5 text-xs">
+            {[1, 2, 3].map((s) => (
+              <span
+                key={s}
+                className={`inline-flex h-6 w-6 items-center justify-center rounded-full font-medium tabular-nums ${
+                  step >= s ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'
+                }`}
+              >
+                {s}
+              </span>
             ))}
           </div>
         </div>
 
         {error && (
-          <div className="mb-6 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-600 text-sm flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-            {error}
+          <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
           </div>
         )}
 
-        {/* STEP 1: SELECT BRANCH */}
-        {step === 1 && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-xl flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-purple-600" />
-                Select Appointment Branch
-              </CardTitle>
-              <CardDescription>Choose the branch where you would like to book your visit</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-1 gap-3">
-                {branches.map((b) => (
-                  <div
-                    key={b.id}
-                    onClick={() => setSelectedBranchId(b.id)}
-                    className={`p-4 rounded-xl border-2 cursor-pointer transition-all ${
-                      selectedBranchId === b.id
-                        ? 'border-purple-600 bg-purple-50/50 dark:bg-purple-950/20 shadow-sm'
-                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                    }`}
+        <Card className="border-border">
+          <CardHeader className="pb-4 border-b border-border">
+            <CardTitle className="text-base font-semibold">
+              {step === 1 && 'Step 1: Choose Branch & Service'}
+              {step === 2 && 'Step 2: Select Date & Time Slot'}
+              {step === 3 && 'Step 3: Visitor Information'}
+            </CardTitle>
+            <CardDescription className="text-xs">
+              {step === 1 && 'Pick an active hospital/branch, department, and service'}
+              {step === 2 && 'Select an open time slot for your visit'}
+              {step === 3 && 'Enter your contact information to confirm the booking'}
+            </CardDescription>
+          </CardHeader>
+
+          <CardContent className="pt-6 space-y-5">
+            {step === 1 && (
+              <>
+                {isLoadingBranches ? (
+                  <div className="flex items-center justify-center py-12 text-xs text-muted-foreground gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Loading branches...
+                  </div>
+                ) : branches.length === 0 ? (
+                  <div className="rounded-md border border-dashed border-border p-8 text-center space-y-2">
+                    <Building2 className="mx-auto h-7 w-7 text-muted-foreground" />
+                    <p className="text-sm font-medium text-foreground">No Active Branches Available</p>
+                    <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                      An administrator must configure an organization, branch, department, and service before appointments can be booked.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <Select
+                      label="Branch Location"
+                      value={selectedBranchId}
+                      onChange={(e) => {
+                        setSelectedBranchId(e.target.value);
+                        setSelectedDeptId('');
+                        setSelectedServiceId('');
+                      }}
+                      options={[
+                        { label: 'Select a branch...', value: '' },
+                        ...branches.map((b) => ({
+                          label: `${b.name}${b.city ? ` — ${b.city}` : ''}`,
+                          value: b.id,
+                        })),
+                      ]}
+                    />
+
+                    {selectedBranchId && (
+                      isLoadingDepts ? (
+                        <div className="text-xs text-muted-foreground">Loading departments...</div>
+                      ) : (
+                        <Select
+                          label="Department"
+                          value={selectedDeptId}
+                          onChange={(e) => {
+                            setSelectedDeptId(e.target.value);
+                            setSelectedServiceId('');
+                          }}
+                          options={[
+                            { label: 'Select a department...', value: '' },
+                            ...departments.map((d) => ({ label: d.name, value: d.id })),
+                          ]}
+                        />
+                      )
+                    )}
+
+                    {selectedDeptId && (
+                      isLoadingServices ? (
+                        <div className="text-xs text-muted-foreground">Loading services...</div>
+                      ) : (
+                        <Select
+                          label="Service"
+                          value={selectedServiceId}
+                          onChange={(e) => setSelectedServiceId(e.target.value)}
+                          options={[
+                            { label: 'Select a service...', value: '' },
+                            ...services.map((s) => ({
+                              label: `${s.name} (~${s.estimated_duration_minutes} min)`,
+                              value: s.id,
+                            })),
+                          ]}
+                        />
+                      )
+                    )}
+                  </div>
+                )}
+
+                <div className="flex justify-end pt-2">
+                  <Button
+                    size="sm"
+                    disabled={!selectedBranchId || !selectedServiceId}
+                    onClick={() => setStep(2)}
                   >
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h4 className="font-bold text-slate-900 dark:text-white">{b.name}</h4>
-                        <p className="text-xs text-slate-500">{b.address_line1 || 'Central Location'}</p>
-                      </div>
-                      <Badge variant="outline">{b.code}</Badge>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <Button
-                className="w-full mt-4 bg-purple-600 hover:bg-purple-700"
-                disabled={!selectedBranchId}
-                onClick={() => setStep(2)}
-              >
-                Continue to Service Selection
-                <ArrowRight className="w-4 h-4 ml-2" />
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* STEP 2: SELECT DEPARTMENT & SERVICE */}
-        {step === 2 && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-xl flex items-center gap-2">
-                <Layers className="w-5 h-5 text-purple-600" />
-                Select Department & Service
-              </CardTitle>
-              <CardDescription>What service would you like to schedule an appointment for?</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-5">
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">Department</label>
-                <Select
-                  value={selectedDeptId}
-                  onChange={(e) => setSelectedDeptId(e.target.value)}
-                  options={departments.map((d) => ({ label: d.name, value: d.id }))}
-                  placeholder="Select a department"
-                />
-              </div>
-
-              {selectedDeptId && (
-                <div className="space-y-2">
-                  <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">Service</label>
-                  <div className="grid grid-cols-1 gap-3">
-                    {services.map((s) => (
-                      <div
-                        key={s.id}
-                        onClick={() => setSelectedServiceId(s.id)}
-                        className={`p-4 rounded-xl border-2 cursor-pointer transition-all ${
-                          selectedServiceId === s.id
-                            ? 'border-purple-600 bg-purple-50/50 dark:bg-purple-950/20 shadow-sm'
-                            : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <h4 className="font-bold text-slate-900 dark:text-white">{s.name}</h4>
-                            <p className="text-xs text-slate-500">Duration: ~{s.estimated_duration_minutes || 30} mins</p>
-                          </div>
-                          <Badge variant="primary">{s.prefix}</Badge>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                    Choose Time Slot
+                    <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                  </Button>
                 </div>
-              )}
+              </>
+            )}
 
-              <Button
-                className="w-full mt-4 bg-purple-600 hover:bg-purple-700"
-                disabled={!selectedServiceId}
-                onClick={() => setStep(3)}
-              >
-                Continue to Date & Time
-                <ArrowRight className="w-4 h-4 ml-2" />
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* STEP 3: PICK DATE & TIME SLOT */}
-        {step === 3 && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-xl flex items-center gap-2">
-                <Calendar className="w-5 h-5 text-purple-600" />
-                Select Appointment Date & Time
-              </CardTitle>
-              <CardDescription>Choose an available slot from the branch schedule</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">
-                  Select Date
-                </label>
-                <input
+            {step === 2 && (
+              <div className="space-y-4">
+                <Input
+                  label="Appointment Date"
                   type="date"
                   min={new Date().toISOString().split('T')[0]}
                   value={appointmentDate}
-                  onChange={(e) => setAppointmentDate(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  onChange={(e) => {
+                    setAppointmentDate(e.target.value);
+                    setSelectedSlotTime('');
+                  }}
                 />
+
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-foreground">Available Time Slots</label>
+                  {isLoadingSlots ? (
+                    <div className="text-xs text-muted-foreground py-4">Loading available slots...</div>
+                  ) : availableSlots.length === 0 ? (
+                    <div className="rounded-md border border-dashed border-border p-4 text-xs text-muted-foreground">
+                      No time slots available for this date.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                      {availableSlots.map((slot) => (
+                        <button
+                          key={slot.startTime}
+                          type="button"
+                          disabled={!slot.isAvailable}
+                          onClick={() => setSelectedSlotTime(slot.startTime)}
+                          className={`rounded-md border py-2 px-3 text-xs font-medium tabular-nums transition-colors ${
+                            !slot.isAvailable
+                              ? 'border-border bg-muted text-muted-foreground opacity-50 cursor-not-allowed'
+                              : selectedSlotTime === slot.startTime
+                              ? 'border-primary bg-primary text-primary-foreground'
+                              : 'border-border hover:bg-muted text-foreground'
+                          }`}
+                        >
+                          {slot.startTime}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex justify-between pt-2">
+                  <Button variant="outline" size="sm" onClick={() => setStep(1)}>
+                    <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+                    Back
+                  </Button>
+                  <Button size="sm" disabled={!selectedSlotTime} onClick={() => setStep(3)}>
+                    Continue
+                    <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                  </Button>
+                </div>
               </div>
+            )}
 
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">
-                  Available Time Slots
-                </label>
-                {isLoadingSlots ? (
-                  <div className="text-center py-6 text-slate-500 text-sm">Checking available slots...</div>
-                ) : availableSlots.length === 0 ? (
-                  <div className="text-center py-6 text-slate-500 text-sm">
-                    No available appointment slots for this date. Please try another day.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                    {availableSlots.map((slot) => (
-                      <button
-                        key={slot.startTime}
-                        disabled={!slot.isAvailable}
-                        onClick={() => setSelectedSlotTime(slot.startTime)}
-                        className={`p-2.5 rounded-xl text-center text-sm font-semibold border-2 transition-all ${
-                          !slot.isAvailable
-                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-800 cursor-not-allowed line-through'
-                            : selectedSlotTime === slot.startTime
-                            ? 'border-purple-600 bg-purple-600 text-white shadow-md shadow-purple-500/20'
-                            : 'border-slate-200 dark:border-slate-700 hover:border-purple-400 text-slate-800 dark:text-slate-200'
-                        }`}
-                      >
-                        {slot.startTime}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <Button
-                className="w-full mt-4 bg-purple-600 hover:bg-purple-700"
-                disabled={!selectedSlotTime}
-                onClick={() => setStep(4)}
-              >
-                Continue to Confirm
-                <ArrowRight className="w-4 h-4 ml-2" />
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* STEP 4: CONTACT & CONFIRM */}
-        {step === 4 && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-xl flex items-center gap-2">
-                <User className="w-5 h-5 text-purple-600" />
-                Contact Details & Confirmation
-              </CardTitle>
-              <CardDescription>Enter contact information for appointment confirmation alerts</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <Input
-                label="Full Name *"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="e.g. John Doe"
-              />
-              <Input
-                label="Phone Number *"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="e.g. 9876543210"
-              />
-              <Input
-                label="Email Address (Optional)"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="e.g. john@example.com"
-              />
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">Appointment Notes (Optional)</label>
-                <textarea
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
-                  rows={2}
-                  placeholder="Details regarding your visit..."
+            {step === 3 && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <Input
+                    label="Full Name"
+                    placeholder="Enter full name"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    required
+                  />
+                  <Input
+                    label="Phone Number"
+                    placeholder="+91 98765 43210"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    required
+                  />
+                </div>
+                <Input
+                  label="Email (Optional)"
+                  type="email"
+                  placeholder="name@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+                <Input
+                  label="Notes (Optional)"
+                  placeholder="Reason for visit"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                 />
-              </div>
 
-              <div className="p-4 rounded-xl bg-purple-50/60 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900 space-y-2 text-sm mt-4">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Branch:</span>
-                  <span className="font-semibold text-slate-900 dark:text-white">{selectedBranch?.name}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Service:</span>
-                  <span className="font-semibold text-purple-700 dark:text-purple-300">{selectedService?.name}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Scheduled Time:</span>
-                  <span className="font-semibold text-slate-900 dark:text-white">
-                    {appointmentDate} at {selectedSlotTime}
-                  </span>
+                <div className="flex justify-between pt-2">
+                  <Button variant="outline" size="sm" onClick={() => setStep(2)}>
+                    <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+                    Back
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={!fullName.trim() || !phone.trim()}
+                    onClick={handleBook}
+                    isLoading={isSubmitting}
+                  >
+                    <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
+                    Confirm Appointment
+                  </Button>
                 </div>
               </div>
-
-              <Button
-                className="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-3 text-base shadow-lg shadow-purple-500/20"
-                isLoading={isLoading}
-                onClick={handleBook}
-              >
-                Confirm & Schedule Appointment
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-      </div>
+            )}
+          </CardContent>
+        </Card>
+      </main>
     </div>
   );
 }

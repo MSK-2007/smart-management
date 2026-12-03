@@ -3,12 +3,14 @@ import { supabase } from '../lib/supabase.js';
 import { api } from '../lib/api.js';
 import { Profile, UserRole } from '@smart-queue/shared';
 
-interface AuthUser {
+export interface AuthUser {
   id: string;
   email: string;
   role: UserRole;
   organizationId?: string | null;
   branchId?: string | null;
+  organization_id?: string | null;
+  branch_id?: string | null;
   profile?: Profile | null;
 }
 
@@ -16,8 +18,8 @@ interface AuthContextType {
   user: AuthUser | null;
   isLoading: boolean;
   isAuthenticated: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  register: (payload: { email: string; password: string; firstName: string; lastName: string; organizationName?: string }) => Promise<void>;
+  login: (email: string, password: string) => Promise<AuthUser | null>;
+  register: (payload: { email: string; password: string; firstName: string; lastName: string; organizationName?: string }) => Promise<AuthUser | null>;
   logout: () => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -26,20 +28,35 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function normalizeAuthUser(raw: AuthUser): AuthUser {
+  const organizationId = raw.organizationId ?? raw.organization_id ?? null;
+  const branchId = raw.branchId ?? raw.branch_id ?? null;
+  return {
+    ...raw,
+    organizationId,
+    branchId,
+    organization_id: organizationId,
+    branch_id: branchId,
+  };
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  const fetchUserProfile = useCallback(async () => {
+  const fetchUserProfile = useCallback(async (): Promise<AuthUser | null> => {
     try {
       const response = await api.get<AuthUser>('/auth/me');
       if (response.success && response.data) {
-        setUser(response.data);
-      } else {
-        setUser(null);
+        const normalized = normalizeAuthUser(response.data);
+        setUser(normalized);
+        return normalized;
       }
+      setUser(null);
+      return null;
     } catch {
       setUser(null);
+      return null;
     } finally {
       setIsLoading(false);
     }
@@ -70,20 +87,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [fetchUserProfile]);
 
-  const login = async (email: string, password: string) => {
+  const login = async (email: string, password: string): Promise<AuthUser | null> => {
     setIsLoading(true);
     try {
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
       if (data.session) {
-        await fetchUserProfile();
+        return await fetchUserProfile();
       }
+      return null;
     } finally {
       setIsLoading(false);
     }
   };
 
-  const register = async (payload: { email: string; password: string; firstName: string; lastName: string; organizationName?: string }) => {
+  const register = async (payload: { email: string; password: string; firstName: string; lastName: string; organizationName?: string }): Promise<AuthUser | null> => {
     setIsLoading(true);
     try {
       const response = await api.post<any>('/auth/register', payload);
@@ -91,7 +109,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw new Error(response.error || 'Registration failed');
       }
       // After registration, auto login
-      await login(payload.email, payload.password);
+      return await login(payload.email, payload.password);
     } finally {
       setIsLoading(false);
     }

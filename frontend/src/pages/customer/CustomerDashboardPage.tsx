@@ -1,235 +1,296 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.js';
 import { api } from '../../lib/api.js';
+import { CustomerNavbar } from '../../components/layout/CustomerNavbar.js';
 import { Button } from '../../components/ui/Button.js';
-import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card.js';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/Card.js';
 import { Badge } from '../../components/ui/Badge.js';
 import {
   Ticket,
   Calendar,
   Clock,
   ArrowRight,
-  Building2,
-  CheckCircle2,
-  AlertCircle,
-  MapPin,
   RefreshCw,
+  AlertCircle,
+  XCircle,
 } from 'lucide-react';
-import { QueueTicket, Appointment, QueueTicketStatus } from '@smart-queue/shared';
+import { Appointment, QueueTicketStatus, AppointmentStatus } from '@smart-queue/shared';
 
 export function CustomerDashboardPage() {
-  const { user } = useAuth();
+  const { isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const [activeTicket, setActiveTicket] = useState<any | null>(null);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const fetchCustomerData = async () => {
+  const fetchCustomerData = useCallback(async () => {
     setIsLoading(true);
+    setError(null);
     try {
-      // 1. Fetch customer's appointments
-      const apptRes = await api.get<Appointment[]>('/appointments/my');
-      if (apptRes.success && apptRes.data) {
-        setAppointments(apptRes.data);
+      if (isAuthenticated) {
+        const apptRes = await api.get<Appointment[]>('/appointments/my');
+        if (apptRes.success && apptRes.data) {
+          setAppointments(apptRes.data);
+        }
+      } else {
+        setAppointments([]);
       }
 
-      // Check if there is a recently stored active ticket in localStorage
       const savedTicketId = localStorage.getItem('sq_active_ticket_id');
       if (savedTicketId) {
-        const ticketRes = await api.get<any>(`/queue/tickets/${savedTicketId}`);
-        if (ticketRes.success && ticketRes.data) {
-          if (
-            ticketRes.data.status === QueueTicketStatus.WAITING ||
-            ticketRes.data.status === QueueTicketStatus.CALLED ||
-            ticketRes.data.status === QueueTicketStatus.SERVING
-          ) {
-            setActiveTicket(ticketRes.data);
-          } else {
-            localStorage.removeItem('sq_active_ticket_id');
-            setActiveTicket(null);
+        try {
+          const ticketRes = await api.get<any>(`/queue/tickets/${savedTicketId}`);
+          if (ticketRes.success && ticketRes.data) {
+            if (
+              ticketRes.data.status === QueueTicketStatus.WAITING ||
+              ticketRes.data.status === QueueTicketStatus.CALLED ||
+              ticketRes.data.status === QueueTicketStatus.SERVING
+            ) {
+              setActiveTicket(ticketRes.data);
+            } else {
+              localStorage.removeItem('sq_active_ticket_id');
+              setActiveTicket(null);
+            }
           }
+        } catch {
+          localStorage.removeItem('sq_active_ticket_id');
+          setActiveTicket(null);
         }
       }
-    } catch (error) {
-      console.error('Error fetching customer data:', error);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to load your queue summary');
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [isAuthenticated]);
 
   useEffect(() => {
     fetchCustomerData();
-  }, []);
+  }, [fetchCustomerData]);
+
+  const handleCancelAppointment = async (appointmentId: string) => {
+    try {
+      await api.post(`/appointments/${appointmentId}/cancel`, { reason: 'Cancelled by customer' });
+      fetchCustomerData();
+    } catch (err: any) {
+      setError(err?.message || 'Unable to cancel appointment');
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
-      {/* Top Navigation */}
-      <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white font-bold shadow-md shadow-blue-500/20">
-              SQ
-            </div>
-            <div>
-              <span className="font-bold text-slate-900 dark:text-white text-lg">Smart Queue 2.0</span>
-              <span className="text-xs text-blue-600 font-medium ml-2 px-2 py-0.5 bg-blue-50 dark:bg-blue-950/60 rounded-full">
-                Customer Portal
-              </span>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="text-sm text-slate-600 dark:text-slate-400">
-              Welcome, <span className="font-medium text-slate-900 dark:text-white">{user?.profile?.first_name || user?.email || 'Guest'}</span>
-            </span>
-            <Button variant="outline" size="sm" onClick={() => navigate('/admin')}>
-              Staff / Admin
-            </Button>
-          </div>
-        </div>
-      </header>
+    <div className="min-h-screen bg-background">
+      <CustomerNavbar />
 
-      {/* Main Content */}
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        {/* Hero Quick Actions */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Card 1: Join Walk-in Queue */}
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 text-white p-8 shadow-xl shadow-blue-600/10 flex flex-col justify-between">
-            <div>
-              <div className="w-12 h-12 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center mb-4">
-                <Ticket className="w-6 h-6 text-white" />
-              </div>
-              <h2 className="text-2xl font-bold mb-2">Join Walk-in Queue</h2>
-              <p className="text-blue-100 text-sm leading-relaxed mb-6">
-                Visiting a branch now? Generate a live digital queue token instantly and track your spot on your phone.
-              </p>
-            </div>
-            <Link to="/customer/walk-in">
-              <Button className="w-full bg-white text-blue-700 hover:bg-blue-50 font-semibold shadow-md">
-                Get Queue Token Now
-                <ArrowRight className="w-4 h-4 ml-2" />
-              </Button>
-            </Link>
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-foreground">
+              Queue & Appointment Portal
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              Join a live service queue, schedule an appointment, or monitor your active token.
+            </p>
           </div>
-
-          {/* Card 2: Book Appointment */}
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-700 to-purple-800 text-white p-8 shadow-xl shadow-purple-600/10 flex flex-col justify-between">
-            <div>
-              <div className="w-12 h-12 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center mb-4">
-                <Calendar className="w-6 h-6 text-white" />
-              </div>
-              <h2 className="text-2xl font-bold mb-2">Book an Appointment</h2>
-              <p className="text-indigo-100 text-sm leading-relaxed mb-6">
-                Plan ahead and avoid the rush. Schedule a guaranteed appointment slot with high priority service.
-              </p>
-            </div>
-            <Link to="/customer/book-appointment">
-              <Button className="w-full bg-white text-indigo-800 hover:bg-indigo-50 font-semibold shadow-md">
-                Schedule Appointment
-                <ArrowRight className="w-4 h-4 ml-2" />
-              </Button>
-            </Link>
-          </div>
+          <Button variant="outline" size="sm" onClick={fetchCustomerData} disabled={isLoading}>
+            <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            Refresh
+          </Button>
         </div>
 
-        {/* Active Ticket Banner (If any) */}
+        {error && (
+          <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {/* Primary Action Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Card className="border-border hover:border-primary/40 transition-colors">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary/10 text-primary">
+                  <Ticket className="h-4 w-4" />
+                </div>
+                <Badge variant="outline" className="text-[11px]">Walk-In</Badge>
+              </div>
+              <CardTitle className="text-base font-semibold pt-2">Join Walk-In Queue</CardTitle>
+              <CardDescription className="text-xs">
+                Select a hospital or service branch to receive a live digital queue token immediately.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Link to="/customer/walk-in">
+                <Button className="w-full sm:w-auto" size="sm">
+                  Get Queue Token
+                  <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                </Button>
+              </Link>
+            </CardContent>
+          </Card>
+
+          <Card className="border-border hover:border-primary/40 transition-colors">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <div className="flex h-9 w-9 items-center justify-center rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                  <Calendar className="h-4 w-4" />
+                </div>
+                <Badge variant="outline" className="text-[11px]">Scheduled</Badge>
+              </div>
+              <CardTitle className="text-base font-semibold pt-2">Book an Appointment</CardTitle>
+              <CardDescription className="text-xs">
+                Reserve a dedicated time slot in advance and check in upon arrival.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Link to="/customer/book-appointment">
+                <Button variant="outline" className="w-full sm:w-auto" size="sm">
+                  Schedule Visit
+                  <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                </Button>
+              </Link>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Active Ticket Summary */}
         {activeTicket && (
-          <Card className="border-2 border-blue-500 bg-blue-50/50 dark:bg-blue-950/20 shadow-lg">
-            <CardContent className="p-6">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 rounded-2xl bg-blue-600 text-white flex flex-col items-center justify-center font-bold text-xl shadow-md shadow-blue-500/20">
-                    <span className="text-xs uppercase tracking-wider font-medium text-blue-200">Token</span>
+          <Card className="border-primary/40 bg-card">
+            <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="rounded-md border border-primary/20 bg-primary/10 px-4 py-2.5 text-center">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-primary">
+                    Token
+                  </div>
+                  <div className="text-2xl font-bold tabular-nums text-foreground">
                     {activeTicket.ticket_number}
                   </div>
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <h3 className="font-bold text-slate-900 dark:text-white text-lg">
-                        {activeTicket.services?.name || 'Active Ticket'}
-                      </h3>
-                      <Badge variant={activeTicket.status === 'CALLED' ? 'warning' : 'primary'}>
-                        {activeTicket.status}
-                      </Badge>
-                    </div>
-                    <p className="text-sm text-slate-600 dark:text-slate-400 flex items-center gap-2">
-                      <MapPin className="w-4 h-4 text-blue-500" />
-                      {activeTicket.branches?.name} • Position: <strong>#{activeTicket.queue_position || 1}</strong> (~{activeTicket.estimated_wait_minutes || 10} mins wait)
-                    </p>
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Badge
+                      variant={
+                        activeTicket.status === QueueTicketStatus.SERVING
+                          ? 'success'
+                          : activeTicket.status === QueueTicketStatus.CALLED
+                          ? 'warning'
+                          : 'default'
+                      }
+                    >
+                      {activeTicket.status}
+                    </Badge>
+                    <span className="text-sm font-medium text-foreground">
+                      {activeTicket.branches?.name || 'Service Branch'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1 tabular-nums">
+                      <Clock className="h-3.5 w-3.5" />
+                      Est. Wait: {activeTicket.estimated_wait_minutes ?? 0} min
+                    </span>
+                    {activeTicket.queue_position > 0 && (
+                      <span className="tabular-nums">
+                        Position: #{activeTicket.queue_position}
+                      </span>
+                    )}
                   </div>
                 </div>
-                <div className="flex items-center gap-3 w-full sm:w-auto">
-                  <Button
-                    onClick={() => navigate(`/customer/ticket/${activeTicket.id}`)}
-                    className="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white font-medium"
-                  >
-                    Open Live Screen
-                    <ArrowRight className="w-4 h-4 ml-2" />
-                  </Button>
-                </div>
               </div>
+              <Button size="sm" onClick={() => navigate(`/customer/ticket/${activeTicket.id}`)}>
+                Track Live Status
+                <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+              </Button>
             </CardContent>
           </Card>
         )}
 
-        {/* My Scheduled Appointments */}
-        <div>
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Calendar className="w-5 h-5 text-blue-600" />
-              My Upcoming Appointments
-            </h3>
-            <Button variant="ghost" size="sm" onClick={fetchCustomerData}>
-              <RefreshCw className="w-4 h-4 mr-1" />
-              Refresh
-            </Button>
-          </div>
-
-          {isLoading ? (
-            <div className="text-center py-12 text-slate-500">Loading your appointments...</div>
-          ) : appointments.length === 0 ? (
-            <Card className="text-center py-12 bg-white dark:bg-slate-900 border-dashed border-2">
-              <CardContent className="space-y-3">
-                <Calendar className="w-12 h-12 text-slate-300 dark:text-slate-700 mx-auto" />
-                <h4 className="text-base font-semibold text-slate-700 dark:text-slate-300">
-                  No upcoming appointments
-                </h4>
-                <p className="text-sm text-slate-500 max-w-sm mx-auto">
-                  You don't have any appointments booked right now. Book one above to get prioritized service.
-                </p>
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {appointments.map((appt) => (
-                <Card key={appt.id} className="hover:shadow-md transition-shadow">
-                  <CardHeader className="pb-3">
-                    <div className="flex items-center justify-between">
-                      <Badge variant={appt.status === 'CONFIRMED' ? 'success' : 'default'}>
-                        {appt.status}
-                      </Badge>
-                      <span className="text-xs font-semibold text-blue-600 bg-blue-50 dark:bg-blue-950/60 px-2.5 py-1 rounded-full">
-                        {appt.start_time.substring(0, 5)} - {appt.end_time.substring(0, 5)}
-                      </span>
-                    </div>
-                    <CardTitle className="text-base font-bold mt-2">
-                      {appt.service?.name || 'Appointment'}
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-2 text-sm text-slate-600 dark:text-slate-400">
-                    <div className="flex items-center gap-2">
-                      <Building2 className="w-4 h-4 text-slate-400" />
-                      <span>{appt.branch?.name || 'Branch'}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Clock className="w-4 h-4 text-slate-400" />
-                      <span>{appt.appointment_date}</span>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
+        {/* Appointments Table */}
+        <Card className="border-border">
+          <CardHeader className="pb-3 flex flex-row items-center justify-between">
+            <div>
+              <CardTitle className="text-base font-semibold">Your Appointments</CardTitle>
+              <CardDescription className="text-xs">
+                {isAuthenticated
+                  ? 'Upcoming and recent scheduled visits linked to your account'
+                  : 'Sign in to view your appointment history across visits'}
+              </CardDescription>
             </div>
-          )}
-        </div>
+            {!isAuthenticated && (
+              <Link to="/login">
+                <Button variant="outline" size="sm">Sign In</Button>
+              </Link>
+            )}
+          </CardHeader>
+          <CardContent>
+            {isLoading ? (
+              <div className="py-8 text-center text-xs text-muted-foreground">
+                Loading appointments...
+              </div>
+            ) : appointments.length === 0 ? (
+              <div className="rounded-md border border-dashed border-border py-10 text-center">
+                <p className="text-sm font-medium text-foreground">No appointments found</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {isAuthenticated
+                    ? 'You have no scheduled appointments yet.'
+                    : 'Sign in to view saved appointments, or book a walk-in token above.'}
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-xs font-medium text-muted-foreground">
+                      <th className="pb-2.5 pr-4">Booking Code</th>
+                      <th className="pb-2.5 pr-4">Date & Time</th>
+                      <th className="pb-2.5 pr-4">Status</th>
+                      <th className="pb-2.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {appointments.map((appt) => (
+                      <tr key={appt.id} className="text-xs">
+                        <td className="py-3 pr-4 font-mono font-medium text-foreground">
+                          #{appt.id.slice(0, 8).toUpperCase()}
+                        </td>
+                        <td className="py-3 pr-4 tabular-nums text-muted-foreground">
+                          {appt.appointment_date} · {appt.start_time}
+                        </td>
+                        <td className="py-3 pr-4">
+                          <Badge
+                            variant={
+                              appt.status === AppointmentStatus.CONFIRMED
+                                ? 'default'
+                                : appt.status === AppointmentStatus.CHECKED_IN
+                                ? 'success'
+                                : 'outline'
+                            }
+                          >
+                            {appt.status}
+                          </Badge>
+                        </td>
+                        <td className="py-3 text-right">
+                          {appt.status === AppointmentStatus.CONFIRMED && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleCancelAppointment(appt.id)}
+                              className="text-destructive hover:text-destructive"
+                            >
+                              <XCircle className="mr-1 h-3.5 w-3.5" />
+                              Cancel
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </main>
     </div>
   );

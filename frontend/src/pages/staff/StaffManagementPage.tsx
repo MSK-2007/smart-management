@@ -13,15 +13,27 @@ import { Badge } from '../../components/ui/Badge.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { Input } from '../../components/ui/Input.js';
 import { Select } from '../../components/ui/Select.js';
-import { UserRole, Staff } from '@smart-queue/shared';
+import { UserRole, Staff, Counter } from '@smart-queue/shared';
 import { api } from '../../lib/api.js';
-import { useAuth } from '../../context/AuthContext.js';
+import { useOrgBranchScope } from '../../hooks/useOrgBranchScope.js';
 
 export function StaffManagementPage() {
-  const { user } = useAuth();
+  const {
+    organizations,
+    selectedOrgId,
+    setSelectedOrgId,
+    branches,
+    selectedBranchId,
+    setSelectedBranchId,
+    isLoadingScope,
+    scopeError,
+    isSuperAdmin,
+  } = useOrgBranchScope();
+
   const [searchTerm, setSearchTerm] = useState('');
   const [staffList, setStaffList] = useState<Staff[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [branchCounters, setBranchCounters] = useState<Counter[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -29,10 +41,14 @@ export function StaffManagementPage() {
   const [selectedStaff, setSelectedStaff] = useState<Staff | null>(null);
   const [selectedCounterId, setSelectedCounterId] = useState('');
 
-  const orgId = user?.organizationId || 'a0000000-0000-0000-0000-000000000001';
-  const branchId = user?.branchId || 'b0000000-0000-0000-0000-000000000001';
+  const orgId = selectedOrgId;
+  const branchId = selectedBranchId;
 
   const fetchStaff = useCallback(async () => {
+    if (!orgId) {
+      setStaffList([]);
+      return;
+    }
     setIsLoading(true);
     setError(null);
     try {
@@ -41,12 +57,21 @@ export function StaffManagementPage() {
         setStaffList(response.data);
       }
     } catch (err: any) {
-      console.warn('API error fetching staff:', err?.message);
       setError(err?.message || 'Failed to fetch staff members');
     } finally {
       setIsLoading(false);
     }
   }, [orgId]);
+
+  useEffect(() => {
+    if (!branchId) {
+      setBranchCounters([]);
+      return;
+    }
+    api.get<Counter[]>(`/counters/branch/${branchId}`).then((res) => {
+      if (res.success && res.data) setBranchCounters(res.data);
+    }).catch(() => setBranchCounters([]));
+  }, [branchId]);
 
   useEffect(() => {
     fetchStaff();
@@ -145,17 +170,42 @@ export function StaffManagementPage() {
           </p>
         </div>
 
-        <div className="flex items-center space-x-2">
-          <Button variant="outline" size="sm" onClick={fetchStaff} disabled={isLoading}>
+        <div className="flex flex-wrap items-center gap-2">
+          {isSuperAdmin && organizations.length > 0 && (
+            <div className="w-44">
+              <Select
+                value={selectedOrgId}
+                onChange={(e) => setSelectedOrgId(e.target.value)}
+                options={organizations.map((o) => ({ label: o.name, value: o.id }))}
+              />
+            </div>
+          )}
+          {branches.length > 0 && (
+            <div className="w-44">
+              <Select
+                value={selectedBranchId}
+                onChange={(e) => setSelectedBranchId(e.target.value)}
+                options={branches.map((b) => ({ label: b.name, value: b.id }))}
+              />
+            </div>
+          )}
+          <Button variant="outline" size="sm" onClick={fetchStaff} disabled={isLoading || isLoadingScope}>
             <RefreshCw className={`h-4 w-4 mr-1 ${isLoading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
-          <Button onClick={() => setIsAddModalOpen(true)}>
+          <Button size="sm" onClick={() => setIsAddModalOpen(true)} disabled={!orgId || !branchId}>
             <Plus className="mr-1.5 h-4 w-4" />
             Add Staff Member
           </Button>
         </div>
       </div>
+
+      {scopeError && (
+        <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{scopeError}</span>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-lg bg-red-500/10 border border-red-500/20 p-3 text-xs text-red-600 dark:text-red-400 flex items-center gap-2">
@@ -334,13 +384,28 @@ export function StaffManagementPage() {
         description="Bind this staff member to an operational counter desk for their shift"
       >
         <form onSubmit={handleAssignCounter} className="space-y-4">
-          <Input
-            label="Target Counter UUID"
-            placeholder="e0000000-0000-0000-0000-000000000001"
-            value={selectedCounterId}
-            onChange={(e) => setSelectedCounterId(e.target.value)}
-            required
-          />
+          {branchCounters.length > 0 ? (
+            <Select
+              label="Target Counter"
+              value={selectedCounterId}
+              onChange={(e) => setSelectedCounterId(e.target.value)}
+              options={[
+                { value: '', label: 'Select a counter...' },
+                ...branchCounters.map((c) => ({
+                  value: c.id,
+                  label: `${c.name} (#${c.number})`,
+                })),
+              ]}
+            />
+          ) : (
+            <Input
+              label="Target Counter UUID"
+              placeholder="No counters found in selected branch"
+              value={selectedCounterId}
+              onChange={(e) => setSelectedCounterId(e.target.value)}
+              required
+            />
+          )}
 
           <div className="p-3 bg-muted/40 rounded-xl border border-border text-xs text-muted-foreground">
             Assigning a staff member will bind their upcoming queue ticket calls directly to this counter display screen.

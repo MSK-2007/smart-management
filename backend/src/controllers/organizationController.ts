@@ -6,17 +6,20 @@ import { getParam } from '../utils/params.js';
 export class OrganizationController {
   async list(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      if (req.user?.role !== UserRole.SUPER_ADMIN) {
-        if (req.user?.organization_id) {
-          const org = await organizationService.getOrganizationById(req.user.organization_id);
-          res.json({ success: true, data: [org] });
-          return;
-        }
-        res.json({ success: true, data: [] });
+      if (req.user?.role === UserRole.SUPER_ADMIN || req.user?.role === UserRole.CUSTOMER) {
+        const orgs = await organizationService.listOrganizations();
+        res.json({
+          success: true,
+          data: req.user.role === UserRole.CUSTOMER ? orgs.filter((o: any) => o.is_active) : orgs,
+        });
         return;
       }
-      const orgs = await organizationService.listOrganizations();
-      res.json({ success: true, data: orgs });
+      if (req.user?.organization_id) {
+        const org = await organizationService.getOrganizationById(req.user.organization_id);
+        res.json({ success: true, data: [org] });
+        return;
+      }
+      res.json({ success: true, data: [] });
     } catch (error) {
       next(error);
     }

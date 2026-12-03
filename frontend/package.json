@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test src/lib/api.test.ts"
   },
   "dependencies": {
     "@smart-queue/shared": "file:../shared",

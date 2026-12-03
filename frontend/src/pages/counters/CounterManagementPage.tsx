@@ -14,13 +14,24 @@ import { Select } from '../../components/ui/Select.js';
 import { Tabs } from '../../components/ui/Tabs.js';
 import { CounterStatus, Counter } from '@smart-queue/shared';
 import { api } from '../../lib/api.js';
-import { useAuth } from '../../context/AuthContext.js';
+import { useOrgBranchScope } from '../../hooks/useOrgBranchScope.js';
 
 export function CounterManagementPage() {
-  const { user } = useAuth();
+  const {
+    organizations,
+    selectedOrgId,
+    setSelectedOrgId,
+    branches,
+    selectedBranchId,
+    setSelectedBranchId,
+    isLoadingScope,
+    scopeError,
+    isSuperAdmin,
+  } = useOrgBranchScope();
+
   const [activeTab, setActiveTab] = useState<string>('ALL');
   const [counters, setCounters] = useState<Counter[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -30,10 +41,14 @@ export function CounterManagementPage() {
     departmentId: '',
   });
 
-  const branchId = user?.branchId || 'b0000000-0000-0000-0000-000000000001';
-  const orgId = user?.organizationId || 'a0000000-0000-0000-0000-000000000001';
+  const branchId = selectedBranchId;
+  const orgId = selectedOrgId;
 
   const fetchCounters = useCallback(async () => {
+    if (!branchId) {
+      setCounters([]);
+      return;
+    }
     setIsLoading(true);
     setError(null);
     try {
@@ -42,7 +57,6 @@ export function CounterManagementPage() {
         setCounters(response.data);
       }
     } catch (err: any) {
-      console.warn('API error fetching counters:', err?.message);
       setError(err?.message || 'Failed to fetch counters');
     } finally {
       setIsLoading(false);
@@ -138,17 +152,42 @@ export function CounterManagementPage() {
           </p>
         </div>
 
-        <div className="flex items-center space-x-2">
-          <Button variant="outline" size="sm" onClick={fetchCounters} disabled={isLoading}>
+        <div className="flex flex-wrap items-center gap-2">
+          {isSuperAdmin && organizations.length > 0 && (
+            <div className="w-44">
+              <Select
+                value={selectedOrgId}
+                onChange={(e) => setSelectedOrgId(e.target.value)}
+                options={organizations.map((o) => ({ label: o.name, value: o.id }))}
+              />
+            </div>
+          )}
+          {branches.length > 0 && (
+            <div className="w-44">
+              <Select
+                value={selectedBranchId}
+                onChange={(e) => setSelectedBranchId(e.target.value)}
+                options={branches.map((b) => ({ label: b.name, value: b.id }))}
+              />
+            </div>
+          )}
+          <Button variant="outline" size="sm" onClick={fetchCounters} disabled={isLoading || isLoadingScope}>
             <RefreshCw className={`h-4 w-4 mr-1 ${isLoading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
-          <Button onClick={() => setIsModalOpen(true)}>
+          <Button size="sm" onClick={() => setIsModalOpen(true)} disabled={!branchId}>
             <Plus className="mr-1.5 h-4 w-4" />
             Add Counter
           </Button>
         </div>
       </div>
+
+      {scopeError && (
+        <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{scopeError}</span>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-lg bg-red-500/10 border border-red-500/20 p-3 text-xs text-red-600 dark:text-red-400 flex items-center gap-2">

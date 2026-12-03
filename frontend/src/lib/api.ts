@@ -12,6 +12,29 @@ async function getAuthHeader(): Promise<Record<string, string>> {
   };
 }
 
+export function parseApiResponse<T>(
+  rawText: string,
+  status: number,
+  ok: boolean,
+  contentType: string
+): ApiResponse<T> {
+  let data: ApiResponse<T> & { error?: string; message?: string };
+  try {
+    data = rawText ? JSON.parse(rawText) : { success: ok };
+  } catch {
+    const snippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 140);
+    throw new Error(
+      `Server returned non-JSON response (HTTP ${status}${contentType ? `, ${contentType}` : ''}): ${snippet || 'Empty response'}`
+    );
+  }
+
+  if (!ok) {
+    throw new Error(data.error || data.message || `Request failed with HTTP ${status}`);
+  }
+
+  return data;
+}
+
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {}
@@ -28,13 +51,9 @@ export async function apiRequest<T>(
     headers,
   });
 
-  const data = await response.json();
-
-  if (!response.ok) {
-    throw new Error(data.error || `HTTP error ${response.status}`);
-  }
-
-  return data;
+  const contentType = response.headers.get('content-type') || '';
+  const rawText = await response.text();
+  return parseApiResponse<T>(rawText, response.status, response.ok, contentType);
 }
 
 export const api = {

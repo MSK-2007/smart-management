@@ -37,7 +37,8 @@ export class AuthService {
     }
 
     const userId = authData.user.id;
-    const assignedRole = dto.organizationName ? UserRole.ADMIN : (dto.role || UserRole.CUSTOMER);
+    // Public registration only grants ADMIN when provisioning a new organization; otherwise strictly CUSTOMER
+    const assignedRole = dto.organizationName?.trim() ? UserRole.ADMIN : UserRole.CUSTOMER;
 
     // 2. Insert into profiles table
     const { data: profile, error: profileError } = await supabase

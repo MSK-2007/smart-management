@@ -13,7 +13,8 @@ import {
   AlertTriangle,
   Radio,
 } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext.js';
+import { useOrgBranchScope } from '../../hooks/useOrgBranchScope.js';
+import { api } from '../../lib/api.js';
 
 interface AutomationJob {
   id: string;
@@ -26,8 +27,9 @@ interface AutomationJob {
 }
 
 export function CommunicationDashboardPage() {
-  const { user } = useAuth();
+  const { branches, selectedBranchId, setSelectedBranchId } = useOrgBranchScope();
   const [activeTab, setActiveTab] = useState<'whatsapp' | 'ivr' | 'automation'>('whatsapp');
+  const [commError, setCommError] = useState<string | null>(null);
 
   // WhatsApp Simulator State
   const [waRecipient, setWaRecipient] = useState('+919876543210');
@@ -63,7 +65,7 @@ export function CommunicationDashboardPage() {
       case 'queue_position_update':
         return `Update for ${waCustomerName}: Token ${waTicketNumber}. You are now position #${waPosition} in line. Approximate wait: ${waWaitMinutes} minutes. Please be ready near the waiting lounge.`;
       case 'your_turn_alert':
-        return `🔔 IT IS YOUR TURN! Token ${waTicketNumber} for ${waCustomerName}. Please proceed immediately to ${waCounterName}.`;
+        return `IT IS YOUR TURN! Token ${waTicketNumber} for ${waCustomerName}. Please proceed immediately to ${waCounterName}.`;
       case 'appointment_reminder':
         return `Reminder: ${waCustomerName}, your appointment at Indiranagar Central is scheduled for today. Please arrive 10 minutes early.`;
       case 'service_completed':
@@ -75,40 +77,26 @@ export function CommunicationDashboardPage() {
 
   const handleSendWhatsApp = async () => {
     setWaSending(true);
+    setCommError(null);
     try {
-      const res = await fetch('/api/v1/integrations/whatsapp/simulate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${localStorage.getItem('access_token') || ''}`,
+      const activeBranchName = branches.find((b) => b.id === selectedBranchId)?.name || 'Main Branch';
+      const data = await api.post<any>('/integrations/whatsapp/simulate', {
+        to: waRecipient,
+        templateName: waTemplate,
+        languageCode: 'en',
+        parameters: {
+          customerName: waCustomerName,
+          ticketNumber: waTicketNumber,
+          branchName: activeBranchName,
+          counterName: waCounterName,
+          position: waPosition,
+          estimatedWaitMinutes: waWaitMinutes,
+          appointmentTime: '10:30 AM',
         },
-        body: JSON.stringify({
-          to: waRecipient,
-          templateName: waTemplate,
-          languageCode: 'en',
-          parameters: {
-            customerName: waCustomerName,
-            ticketNumber: waTicketNumber,
-            branchName: 'Indiranagar Central',
-            counterName: waCounterName,
-            position: waPosition,
-            estimatedWaitMinutes: waWaitMinutes,
-            appointmentTime: '10:30 AM',
-          },
-        }),
       });
-
-      const data = await res.json();
       setWaResult(data.data || data);
-    } catch {
-      // Fallback local simulation if backend unavailable
-      setWaResult({
-        success: true,
-        messageId: `sim_wamid_${Date.now()}`,
-        isSimulated: true,
-        status: 'sent',
-        renderedText: getWaPreviewText(),
-      });
+    } catch (err: any) {
+      setCommError(err?.message || 'WhatsApp simulator request failed');
     } finally {
       setWaSending(false);
     }
@@ -116,129 +104,90 @@ export function CommunicationDashboardPage() {
 
   const handleRunIVR = async () => {
     setIvrLoading(true);
+    setCommError(null);
     try {
-      const res = await fetch('/api/v1/integrations/ivr/simulate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${localStorage.getItem('access_token') || ''}`,
-        },
-        body: JSON.stringify({
-          from: ivrPhone,
-          language: ivrLanguage,
-          tokenNumber: ivrTokenNumber,
-          action: ivrAction,
-        }),
-      });
-
-      const data = await res.json();
-      setIvrResult(data.data || data);
-    } catch {
-      // Fallback local simulation
-      const knSpoken = `ಟೋಕನ್ ${ivrTokenNumber}. ನಿಮ್ಮ ಪ್ರಸ್ತುತ ಕ್ಯೂ ಸ್ಥಾನ 3. ಅಂದಾಜು ಕಾಯುವ ಸಮಯ 15 ನಿಮಿಷಗಳು. ದಯವಿಟ್ಟು ನಿರೀಕ್ಷಿಸಿ. ಸ್ಮಾರ್ಟ್ ಕ್ಯೂಗೆ ಕರೆ ಮಾಡಿದ್ದಕ್ಕಾಗಿ ಧನ್ಯವಾದಗಳು.`;
-      const enSpoken = `Token ${ivrTokenNumber}. Your position in line is number 3. Estimated wait time is 15 minutes. Please wait for your turn. Thank you for calling Smart Queue. Goodbye.`;
-
-      setIvrResult({
-        callSid: `CA_sim_${Date.now()}`,
-        step: 'STATUS_ANNOUNCEMENT',
+      const data = await api.post<any>('/integrations/ivr/simulate', {
+        from: ivrPhone,
         language: ivrLanguage,
-        spokenText: ivrLanguage === 'kn' ? knSpoken : enSpoken,
-        twimlXml: `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Say voice="${ivrLanguage === 'kn' ? 'Google.kn-IN-Standard-A' : 'Polly.Aditi'}" language="${ivrLanguage === 'kn' ? 'kn-IN' : 'en-IN'}">${ivrLanguage === 'kn' ? knSpoken : enSpoken}</Say>\n  <Hangup/>\n</Response>`,
+        tokenNumber: ivrTokenNumber,
+        action: ivrAction,
       });
+      setIvrResult(data.data || data);
+    } catch (err: any) {
+      setCommError(err?.message || 'IVR simulator request failed');
     } finally {
       setIvrLoading(false);
     }
   };
 
-  const handleRunSweep = async (type: 'NO_SHOW_SWEEP' | 'QUEUE_TIMEOUT_SWEEP') => {
-    setSweepLoading(true);
+  const fetchHistory = async () => {
+    if (!selectedBranchId) {
+      setJobHistory([]);
+      return;
+    }
     try {
-      const branchId = user?.branchId || '00000000-0000-0000-0000-000000000000';
-      const res = await fetch('/api/v1/automation/sweep', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${localStorage.getItem('access_token') || ''}`,
-        },
-        body: JSON.stringify({
-          branchId,
-          jobType: type,
-          gracePeriodMinutes: type === 'NO_SHOW_SWEEP' ? 15 : 10,
-        }),
-      });
+      const data = await api.get<AutomationJob[]>(`/automation/history?branchId=${selectedBranchId}`);
+      if (data.success && data.data) {
+        setJobHistory(data.data);
+      }
+    } catch (err: any) {
+      setCommError(err?.message || 'Failed to load automation job history');
+    }
+  };
 
-      const data = await res.json();
-      setSweepResult(data.data || data);
-      fetchHistory();
-    } catch {
-      setSweepResult({
+  const handleRunSweep = async (type: 'NO_SHOW_SWEEP' | 'QUEUE_TIMEOUT_SWEEP') => {
+    if (!selectedBranchId) {
+      setCommError('Select a branch before running an automation sweep.');
+      return;
+    }
+    setSweepLoading(true);
+    setCommError(null);
+    try {
+      const data = await api.post<any>('/automation/sweep', {
+        branchId: selectedBranchId,
         jobType: type,
-        status: 'SUCCESS',
-        itemsProcessed: 4,
-        itemsAffected: 1,
-        durationMs: 42,
+        gracePeriodMinutes: type === 'NO_SHOW_SWEEP' ? 15 : 10,
       });
+      setSweepResult(data.data || data);
+      await fetchHistory();
+    } catch (err: any) {
+      setCommError(err?.message || 'Automation sweep failed');
     } finally {
       setSweepLoading(false);
     }
   };
 
-  const fetchHistory = async () => {
-    try {
-      const branchId = user?.branchId || '00000000-0000-0000-0000-000000000000';
-      const res = await fetch(`/api/v1/automation/history?branchId=${branchId}`, {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('access_token') || ''}`,
-        },
-      });
-      const data = await res.json();
-      if (data.data) {
-        setJobHistory(data.data);
-      }
-    } catch {
-      setJobHistory([
-        {
-          id: 'job-1',
-          job_type: 'NO_SHOW_SWEEP',
-          status: 'SUCCESS',
-          items_processed: 6,
-          items_affected: 2,
-          execution_duration_ms: 38,
-          created_at: new Date(Date.now() - 3600000).toISOString(),
-        },
-        {
-          id: 'job-2',
-          job_type: 'QUEUE_TIMEOUT_SWEEP',
-          status: 'SUCCESS',
-          items_processed: 12,
-          items_affected: 1,
-          execution_duration_ms: 45,
-          created_at: new Date(Date.now() - 7200000).toISOString(),
-        },
-      ]);
-    }
-  };
-
   useEffect(() => {
     fetchHistory();
-  }, []);
+  }, [selectedBranchId]);
 
   return (
     <div className="space-y-6">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-6 rounded-2xl border border-border shadow-sm">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-5 rounded-lg border border-border">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-            <Radio className="h-6 w-6 text-primary animate-pulse" />
-            Enterprise Communication & Automation
+          <h1 className="text-xl font-semibold tracking-tight text-foreground flex items-center gap-2">
+            <Radio className="h-5 w-5 text-primary" />
+            Communication & Automation
           </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Omnichannel notifications, WhatsApp Cloud API, bilingual IVR voice portal & automated queue sweep jobs.
+          <p className="text-xs text-muted-foreground mt-0.5">
+            WhatsApp Cloud API simulator, bilingual IVR voice portal, and automated queue sweep jobs.
           </p>
         </div>
 
-        {/* Integration Badges */}
+        {/* Branch Selector & Integration Badges */}
         <div className="flex flex-wrap items-center gap-2">
+          {branches.length > 0 && (
+            <select
+              value={selectedBranchId}
+              onChange={(e) => setSelectedBranchId(e.target.value)}
+              className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+            >
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>{b.name}</option>
+              ))}
+            </select>
+          )}
           <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
             <ShieldCheck className="h-4 w-4" />
             <span>WhatsApp Sandbox Safe</span>

@@ -4,32 +4,49 @@ import { AuthProvider } from './context/AuthContext.js';
 import { ThemeProvider } from './context/ThemeContext.js';
 import { ProtectedRoute } from './components/layout/ProtectedRoute.js';
 import { AdminLayout } from './components/layout/AdminLayout.js';
+import { UserRole } from '@smart-queue/shared';
 
 // Auth Pages
 import { LoginPage } from './pages/auth/LoginPage.js';
 import { RegisterPage } from './pages/auth/RegisterPage.js';
 import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage.js';
 
-// Admin Pages
+// Admin & Staff Pages
 import { DashboardOverviewPage } from './pages/dashboard/DashboardOverviewPage.js';
 import { BranchManagementPage } from './pages/branches/BranchManagementPage.js';
 import { CounterManagementPage } from './pages/counters/CounterManagementPage.js';
 import { StaffManagementPage } from './pages/staff/StaffManagementPage.js';
 import { OrganizationManagementPage } from './pages/organizations/OrganizationManagementPage.js';
 import { SettingsPage } from './pages/settings/SettingsPage.js';
-
-// Phase 02 Operational Pages
 import { StaffQueuePage } from './pages/staff/StaffQueuePage.js';
 import { AdminQueueControlPage } from './pages/admin/AdminQueueControlPage.js';
+import { IntelligenceDashboardPage } from './pages/admin/IntelligenceDashboardPage.js';
+import { CommunicationDashboardPage } from './pages/admin/CommunicationDashboardPage.js';
+
+// Customer & Public Pages
 import { CustomerDashboardPage } from './pages/customer/CustomerDashboardPage.js';
 import { WalkInBookingPage } from './pages/customer/WalkInBookingPage.js';
 import { AppointmentBookingPage } from './pages/customer/AppointmentBookingPage.js';
 import { LiveTicketPage } from './pages/customer/LiveTicketPage.js';
 import { PublicQueueDisplayPage } from './pages/display/PublicQueueDisplayPage.js';
 
-// Phase 03 Intelligence & Automation Pages
-import { IntelligenceDashboardPage } from './pages/admin/IntelligenceDashboardPage.js';
-import { CommunicationDashboardPage } from './pages/admin/CommunicationDashboardPage.js';
+const ALL_STAFF_ROLES = [
+  UserRole.SUPER_ADMIN,
+  UserRole.ADMIN,
+  UserRole.BRANCH_MANAGER,
+  UserRole.STAFF,
+];
+
+const MANAGER_ROLES = [
+  UserRole.SUPER_ADMIN,
+  UserRole.ADMIN,
+  UserRole.BRANCH_MANAGER,
+];
+
+const ADMIN_ROLES = [
+  UserRole.SUPER_ADMIN,
+  UserRole.ADMIN,
+];
 
 export function App() {
   return (
@@ -51,20 +68,28 @@ export function App() {
             <Route path="/customer/book-appointment" element={<AppointmentBookingPage />} />
             <Route path="/customer/ticket/:id" element={<LiveTicketPage />} />
 
-            {/* Protected Admin & Staff Routes */}
-            <Route path="/admin" element={<ProtectedRoute />}>
+            {/* Protected Admin & Staff Routes (Customers strictly blocked) */}
+            <Route path="/admin" element={<ProtectedRoute allowedRoles={ALL_STAFF_ROLES} />}>
               <Route element={<AdminLayout />}>
                 <Route index element={<Navigate to="/admin/dashboard" replace />} />
                 <Route path="dashboard" element={<DashboardOverviewPage />} />
                 <Route path="staff-queue" element={<StaffQueuePage />} />
-                <Route path="control-room" element={<AdminQueueControlPage />} />
-                <Route path="intelligence" element={<IntelligenceDashboardPage />} />
-                <Route path="communications" element={<CommunicationDashboardPage />} />
-                <Route path="branches" element={<BranchManagementPage />} />
                 <Route path="counters" element={<CounterManagementPage />} />
-                <Route path="staff" element={<StaffManagementPage />} />
-                <Route path="organizations" element={<OrganizationManagementPage />} />
-                <Route path="settings" element={<SettingsPage />} />
+
+                {/* Manager & Admin Routes */}
+                <Route element={<ProtectedRoute allowedRoles={MANAGER_ROLES} />}>
+                  <Route path="control-room" element={<AdminQueueControlPage />} />
+                  <Route path="intelligence" element={<IntelligenceDashboardPage />} />
+                  <Route path="communications" element={<CommunicationDashboardPage />} />
+                  <Route path="staff" element={<StaffManagementPage />} />
+                </Route>
+
+                {/* Admin & Super Admin Routes */}
+                <Route element={<ProtectedRoute allowedRoles={ADMIN_ROLES} />}>
+                  <Route path="organizations" element={<OrganizationManagementPage />} />
+                  <Route path="branches" element={<BranchManagementPage />} />
+                  <Route path="settings" element={<SettingsPage />} />
+                </Route>
               </Route>
             </Route>
 

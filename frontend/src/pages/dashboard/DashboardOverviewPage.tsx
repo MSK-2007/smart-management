@@ -1,248 +1,305 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   GitBranch,
   MonitorCheck,
   Users,
   Building2,
-  Clock,
-  ArrowUpRight,
   PlusCircle,
   Activity,
   CheckCircle2,
-  Shield,
-  Layers,
+  AlertCircle,
+  RefreshCw,
+  ArrowRight,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
+import { useOrgBranchScope } from '../../hooks/useOrgBranchScope.js';
 import { api } from '../../lib/api.js';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/Card.js';
 import { Button } from '../../components/ui/Button.js';
 import { Badge } from '../../components/ui/Badge.js';
+import { Select } from '../../components/ui/Select.js';
+import { CounterStatus, UserRole } from '@smart-queue/shared';
 
 export function DashboardOverviewPage() {
   const { user } = useAuth();
-  const [stats, setStats] = useState({
-    branchesCount: 2,
-    countersCount: 4,
-    staffCount: 3,
-    activeCounters: 2,
-    systemStatus: 'ONLINE',
-  });
-  const [isLoading, setIsLoading] = useState(false);
+  const {
+    organizations,
+    selectedOrgId,
+    setSelectedOrgId,
+    branches,
+    selectedBranchId,
+    setSelectedBranchId,
+    isLoadingScope,
+    scopeError,
+    isSuperAdmin,
+  } = useOrgBranchScope();
+
+  const [countersCount, setCountersCount] = useState(0);
+  const [activeCountersCount, setActiveCountersCount] = useState(0);
+  const [staffCount, setStaffCount] = useState(0);
+  const [waitingCount, setWaitingCount] = useState(0);
+  const [servingCount, setServingCount] = useState(0);
+  const [completedToday, setCompletedToday] = useState(0);
+  const [dbHealth, setDbHealth] = useState<string>('checking');
+  const [isLoadingMetrics, setIsLoadingMetrics] = useState(false);
+
+  const loadMetrics = useCallback(async () => {
+    setIsLoadingMetrics(true);
+    try {
+      const healthRes = await api.get<any>('/system/health');
+      setDbHealth((healthRes as any)?.database || 'healthy');
+
+      if (selectedOrgId) {
+        try {
+          const staffRes = await api.get<any[]>(`/staff/organization/${selectedOrgId}`);
+          setStaffCount(staffRes.success && staffRes.data ? staffRes.data.length : 0);
+        } catch {
+          setStaffCount(0);
+        }
+      } else {
+        setStaffCount(0);
+      }
+
+      if (selectedBranchId) {
+        const [ctrRes, qRes] = await Promise.allSettled([
+          api.get<any[]>(`/counters/branch/${selectedBranchId}`),
+          api.get<any>(`/queue/stats/${selectedBranchId}`),
+        ]);
+
+        if (ctrRes.status === 'fulfilled' && ctrRes.value.success && ctrRes.value.data) {
+          const list = ctrRes.value.data;
+          setCountersCount(list.length);
+          setActiveCountersCount(
+            list.filter((c) => c.status === CounterStatus.AVAILABLE || c.status === CounterStatus.OCCUPIED).length
+          );
+        } else {
+          setCountersCount(0);
+          setActiveCountersCount(0);
+        }
+
+        if (qRes.status === 'fulfilled' && qRes.value.success && qRes.value.data) {
+          setWaitingCount(qRes.value.data.total_waiting ?? 0);
+          setServingCount(qRes.value.data.currently_serving ?? 0);
+          setCompletedToday(qRes.value.data.completed_today ?? 0);
+        } else {
+          setWaitingCount(0);
+          setServingCount(0);
+          setCompletedToday(0);
+        }
+      } else {
+        setCountersCount(0);
+        setActiveCountersCount(0);
+        setWaitingCount(0);
+        setServingCount(0);
+        setCompletedToday(0);
+      }
+    } finally {
+      setIsLoadingMetrics(false);
+    }
+  }, [selectedOrgId, selectedBranchId]);
+
+  useEffect(() => {
+    if (!isLoadingScope) {
+      loadMetrics();
+    }
+  }, [isLoadingScope, loadMetrics]);
+
+  const needsInitialSetup = !isLoadingScope && (organizations.length === 0 || branches.length === 0);
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-300">
-      {/* Top Header & Greeting */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <div className="space-y-6">
+      {/* Header & Scope Controls */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-            System Overview
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+            Operations Overview
           </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Welcome back, <span className="font-semibold text-foreground">{user?.email}</span>. Here is the operational state of Smart Queue 2.0.
+          <p className="text-sm text-muted-foreground mt-0.5">
+            Live queue, counter, and branch capacity across your workspace.
           </p>
         </div>
 
-        <div className="flex items-center space-x-3">
-          <Badge variant="success" className="px-3 py-1 text-xs">
-            <span className="h-2 w-2 rounded-full bg-emerald-500 mr-2 animate-ping" />
-            Phase 01 Active
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isSuperAdmin && organizations.length > 0 && (
+            <div className="w-48">
+              <Select
+                value={selectedOrgId}
+                onChange={(e) => setSelectedOrgId(e.target.value)}
+                options={organizations.map((o) => ({ label: o.name, value: o.id }))}
+              />
+            </div>
+          )}
+          {branches.length > 0 && (
+            <div className="w-48">
+              <Select
+                value={selectedBranchId}
+                onChange={(e) => setSelectedBranchId(e.target.value)}
+                options={branches.map((b) => ({ label: b.name, value: b.id }))}
+              />
+            </div>
+          )}
+          <Badge variant={dbHealth === 'healthy' ? 'success' : 'outline'} className="text-xs">
+            DB: {dbHealth}
           </Badge>
-          <Link to="/admin/branches">
-            <Button size="sm">
-              <PlusCircle className="mr-1.5 h-4 w-4" />
-              Manage Branches
-            </Button>
-          </Link>
+          <Button variant="outline" size="sm" onClick={loadMetrics} disabled={isLoadingMetrics}>
+            <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${isLoadingMetrics ? 'animate-spin' : ''}`} />
+            Refresh
+          </Button>
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="hover:border-primary/50 transition-colors">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Total Branches
-            </CardTitle>
-            <div className="p-2 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
-              <GitBranch className="h-4 w-4" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{stats.branchesCount}</div>
-            <p className="text-xs text-muted-foreground mt-1 flex items-center">
-              <span className="text-emerald-500 font-medium inline-flex items-center mr-1">
-                Active <ArrowUpRight className="h-3 w-3" />
-              </span>
-              Operating across zones
-            </p>
-          </CardContent>
-        </Card>
+      {scopeError && (
+        <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{scopeError}</span>
+        </div>
+      )}
 
-        <Card className="hover:border-primary/50 transition-colors">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Configured Counters
-            </CardTitle>
-            <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-              <MonitorCheck className="h-4 w-4" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{stats.countersCount}</div>
-            <p className="text-xs text-muted-foreground mt-1 flex items-center">
-              <span className="text-primary font-medium mr-1">{stats.activeCounters} Online</span>
-              at downtown & metro
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="hover:border-primary/50 transition-colors">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Active Staff
-            </CardTitle>
-            <div className="p-2 rounded-lg bg-purple-500/10 text-purple-600 dark:text-purple-400">
-              <Users className="h-4 w-4" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{stats.staffCount}</div>
-            <p className="text-xs text-muted-foreground mt-1">
-              Assigned to counters & shifts
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="hover:border-primary/50 transition-colors">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Security & Isolation
-            </CardTitle>
-            <div className="p-2 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
-              <Shield className="h-4 w-4" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">RLS Guarded</div>
-            <p className="text-xs text-muted-foreground mt-1">
-              Multi-tenant isolated
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Operational Modules Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Core Architecture Status */}
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle>Architecture Readiness — Phase 01</CardTitle>
-            <CardDescription>
-              Verification checklist of all foundational modules and security constraints
+      {/* Initial Setup Banner when DB has no orgs/branches */}
+      {needsInitialSetup && (
+        <Card className="border-primary/40 bg-primary/5">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base font-semibold">Initial Workspace Setup Required</CardTitle>
+            <CardDescription className="text-xs">
+              Complete these steps to make hospitals, branches, and services available to customers:
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-3">
-              {[
-                {
-                  title: 'Multi-Tenant Database Architecture',
-                  desc: '19 relational tables with UUIDs, indexes, timestamps and foreign keys',
-                  status: 'VERIFIED',
-                },
-                {
-                  title: 'Row Level Security & Isolation',
-                  desc: 'Supabase RLS enabled with org-level and branch-level policies',
-                  status: 'VERIFIED',
-                },
-                {
-                  title: 'Supabase Auth & RBAC Middleware',
-                  desc: 'JWT validation, Super Admin, Admin, Branch Manager, Staff, Customer roles',
-                  status: 'VERIFIED',
-                },
-                {
-                  title: 'Branch & Counter Management',
-                  desc: 'Operating hours, holiday calendars, counter statuses (Available/Occupied/Break/Offline)',
-                  status: 'VERIFIED',
-                },
-                {
-                  title: 'Staff & Shift Allocation',
-                  desc: 'Role assignment, branch and counter assignments with audit logging foundation',
-                  status: 'VERIFIED',
-                },
-              ].map((item, idx) => (
-                <div
-                  key={idx}
-                  className="flex items-center justify-between p-3.5 rounded-xl border border-border bg-muted/40 hover:bg-muted/70 transition-colors"
-                >
-                  <div className="flex items-start space-x-3">
-                    <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0 mt-0.5" />
-                    <div>
-                      <h4 className="text-sm font-semibold text-foreground">{item.title}</h4>
-                      <p className="text-xs text-muted-foreground">{item.desc}</p>
-                    </div>
-                  </div>
-                  <Badge variant="success" className="text-[10px]">
-                    {item.status}
-                  </Badge>
-                </div>
-              ))}
-            </div>
+          <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <Link to="/admin/organizations" className="rounded-md border border-border bg-card p-3 hover:border-primary/50 transition-colors">
+              <div className="font-semibold text-foreground flex items-center justify-between">
+                <span>1. Organization</span>
+                {organizations.length > 0 ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />}
+              </div>
+              <p className="text-muted-foreground mt-1">Create your hospital or service tenant.</p>
+            </Link>
+            <Link to="/admin/branches" className="rounded-md border border-border bg-card p-3 hover:border-primary/50 transition-colors">
+              <div className="font-semibold text-foreground flex items-center justify-between">
+                <span>2. Branch & Services</span>
+                {branches.length > 0 ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />}
+              </div>
+              <p className="text-muted-foreground mt-1">Add branches, departments, and services.</p>
+            </Link>
+            <Link to="/admin/counters" className="rounded-md border border-border bg-card p-3 hover:border-primary/50 transition-colors">
+              <div className="font-semibold text-foreground flex items-center justify-between">
+                <span>3. Counters</span>
+                {countersCount > 0 ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />}
+              </div>
+              <p className="text-muted-foreground mt-1">Configure service desks for each branch.</p>
+            </Link>
+            <Link to="/admin/staff" className="rounded-md border border-border bg-card p-3 hover:border-primary/50 transition-colors">
+              <div className="font-semibold text-foreground flex items-center justify-between">
+                <span>4. Staff Assignment</span>
+                {staffCount > 0 ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />}
+              </div>
+              <p className="text-muted-foreground mt-1">Add staff operators and assign counters.</p>
+            </Link>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Real Database KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card className="border-border">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-xs font-medium text-muted-foreground">Active Branches</CardTitle>
+            <GitBranch className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-semibold tabular-nums text-foreground">{branches.length}</div>
+            <p className="text-xs text-muted-foreground mt-1">
+              Across {organizations.length} organization(s)
+            </p>
           </CardContent>
         </Card>
 
-        {/* Quick Launch & System Info */}
-        <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Quick Management</CardTitle>
-              <CardDescription>Fast navigation to Phase 01 consoles</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2.5">
-              <Link to="/admin/branches" className="block">
-                <Button variant="outline" className="w-full justify-start text-xs">
-                  <GitBranch className="mr-2 h-4 w-4 text-primary" />
-                  Branch Locations & Operating Hours
-                </Button>
-              </Link>
-              <Link to="/admin/counters" className="block">
-                <Button variant="outline" className="w-full justify-start text-xs">
-                  <MonitorCheck className="mr-2 h-4 w-4 text-emerald-500" />
-                  Counter Status & Department Mapping
-                </Button>
-              </Link>
-              <Link to="/admin/staff" className="block">
-                <Button variant="outline" className="w-full justify-start text-xs">
-                  <Users className="mr-2 h-4 w-4 text-purple-500" />
-                  Staff Members & Counter Assignment
-                </Button>
-              </Link>
-              <Link to="/admin/organizations" className="block">
-                <Button variant="outline" className="w-full justify-start text-xs">
-                  <Building2 className="mr-2 h-4 w-4 text-amber-500" />
-                  Organization Multi-Tenancy
-                </Button>
-              </Link>
-            </CardContent>
-          </Card>
+        <Card className="border-border">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-xs font-medium text-muted-foreground">Branch Counters</CardTitle>
+            <MonitorCheck className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-semibold tabular-nums text-foreground">{countersCount}</div>
+            <p className="text-xs text-muted-foreground mt-1 tabular-nums">
+              {activeCountersCount} currently open / occupied
+            </p>
+          </CardContent>
+        </Card>
 
-          <Card className="bg-gradient-to-br from-primary/5 via-card to-card border-primary/20">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-semibold flex items-center">
-                <Activity className="h-4 w-4 text-primary mr-1.5" />
-                Phase 02 Queue Engine Preview
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-xs text-muted-foreground space-y-2">
-              <p>
-                The database tables for <strong>queue_tickets</strong>, <strong>queue_events</strong>, and <strong>customer_preferences</strong> are fully migrated and ready for the Phase 02 Queue Engine.
-              </p>
-              <p className="font-medium text-foreground">
-                Per prompt instructions, Phase 02 will only be initiated after your formal approval.
-              </p>
-            </CardContent>
-          </Card>
-        </div>
+        <Card className="border-border">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-xs font-medium text-muted-foreground">Live Queue Load</CardTitle>
+            <Activity className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-semibold tabular-nums text-foreground">{waitingCount}</div>
+            <p className="text-xs text-muted-foreground mt-1 tabular-nums">
+              {servingCount} serving · {completedToday} completed today
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card className="border-border">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-xs font-medium text-muted-foreground">Assigned Staff</CardTitle>
+            <Users className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-semibold tabular-nums text-foreground">{staffCount}</div>
+            <p className="text-xs text-muted-foreground mt-1">
+              Active operators in organization
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Quick Operational Links */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <Card className="border-border">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold">Staff Queue Desk</CardTitle>
+            <CardDescription className="text-xs">Call next token, start, hold, or complete service.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Link to="/admin/staff-queue">
+              <Button variant="outline" size="sm">Open Queue Desk</Button>
+            </Link>
+          </CardContent>
+        </Card>
+
+        {user?.role !== UserRole.STAFF && (
+          <>
+            <Card className="border-border">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-semibold">Branch & Service Setup</CardTitle>
+                <CardDescription className="text-xs">Manage branches, departments, and services.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Link to="/admin/branches">
+                  <Button variant="outline" size="sm">
+                    <PlusCircle className="mr-1.5 h-3.5 w-3.5" />
+                    Manage Branches
+                  </Button>
+                </Link>
+              </CardContent>
+            </Card>
+
+            <Card className="border-border">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-semibold">Organizations</CardTitle>
+                <CardDescription className="text-xs">Configure multi-tenant organization profiles.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Link to="/admin/organizations">
+                  <Button variant="outline" size="sm">
+                    <Building2 className="mr-1.5 h-3.5 w-3.5" />
+                    View Organizations
+                  </Button>
+                </Link>
+              </CardContent>
+            </Card>
+          </>
+        )}
       </div>
     </div>
   );

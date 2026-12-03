@@ -29,20 +29,20 @@ export function ForgotPasswordPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-muted/40 to-background p-4 sm:p-8">
+    <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4 py-12">
       <div className="w-full max-w-md space-y-6">
         <div className="flex flex-col items-center text-center space-y-2">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-lg shadow-primary/20">
-            <Layers className="h-6 w-6" />
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <Layers className="h-5 w-5" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
             Password Recovery
           </h1>
         </div>
 
-        <Card className="border-border shadow-xl">
+        <Card className="border-border shadow-sm">
           <CardHeader className="space-y-1 pb-4">
-            <CardTitle className="text-xl font-bold">Reset Password</CardTitle>
+            <CardTitle className="text-lg font-semibold">Reset Password</CardTitle>
             <CardDescription>
               We'll send secure instructions to reset your password
             </CardDescription>

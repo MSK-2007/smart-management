@@ -1,15 +1,20 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Layers, ArrowRight, Building, CheckCircle2 } from 'lucide-react';
+import { Layers, ArrowRight, User, Building2, AlertCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
+import { UserRole } from '@smart-queue/shared';
 import { Button } from '../../components/ui/Button.js';
 import { Input } from '../../components/ui/Input.js';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/Card.js';
+import { cn } from '../../lib/utils.js';
+
+type AccountMode = 'customer' | 'organization';
 
 export function RegisterPage() {
   const navigate = useNavigate();
   const { register } = useAuth();
 
+  const [mode, setMode] = useState<AccountMode>('customer');
   const [formData, setFormData] = useState({
     firstName: '',
     lastName: '',
@@ -24,49 +29,106 @@ export function RegisterPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setIsLoading(true);
 
+    if (formData.password.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+
+    if (mode === 'organization' && !formData.organizationName.trim()) {
+      setError('Organization or hospital name is required.');
+      return;
+    }
+
+    setIsLoading(true);
     try {
-      await register(formData);
-      navigate('/admin/dashboard');
+      const payload = {
+        firstName: formData.firstName.trim(),
+        lastName: formData.lastName.trim(),
+        email: formData.email.trim(),
+        password: formData.password,
+        ...(mode === 'organization' ? { organizationName: formData.organizationName.trim() } : {}),
+      };
+      const authedUser = await register(payload);
+      if (authedUser?.role === UserRole.CUSTOMER) {
+        navigate('/customer', { replace: true });
+      } else {
+        navigate('/admin/dashboard', { replace: true });
+      }
     } catch (err: any) {
-      setError(err?.message || 'Registration failed. Please check your details.');
+      setError(err?.message || 'Registration failed. Please verify your details.');
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-muted/40 to-background p-4 sm:p-8">
-      <div className="w-full max-w-lg space-y-6">
+    <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4 py-12">
+      <div className="w-full max-w-md space-y-6">
         <div className="flex flex-col items-center text-center space-y-2">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-lg shadow-primary/20">
-            <Layers className="h-6 w-6" />
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <Layers className="h-5 w-5" />
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground">
-            Get Started with Smart Queue
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+            Create your account
           </h1>
           <p className="text-sm text-muted-foreground">
-            Deploy your enterprise queue management system in minutes
+            Choose a customer account or register a new organization
           </p>
         </div>
 
-        <Card className="border-border shadow-xl">
-          <CardHeader className="space-y-1 pb-4">
-            <CardTitle className="text-xl font-bold">Register Organization</CardTitle>
-            <CardDescription>
-              Set up your organization administrator account
-            </CardDescription>
+        <Card className="border-border shadow-sm">
+          <CardHeader className="space-y-3 pb-4">
+            <div className="grid grid-cols-2 gap-1.5 rounded-md bg-muted p-1">
+              <button
+                type="button"
+                onClick={() => setMode('customer')}
+                className={cn(
+                  'flex items-center justify-center gap-1.5 rounded-sm py-1.5 text-xs font-medium transition-colors',
+                  mode === 'customer'
+                    ? 'bg-card text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <User className="h-3.5 w-3.5" />
+                Customer
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('organization')}
+                className={cn(
+                  'flex items-center justify-center gap-1.5 rounded-sm py-1.5 text-xs font-medium transition-colors',
+                  mode === 'organization'
+                    ? 'bg-card text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <Building2 className="h-3.5 w-3.5" />
+                Organization
+              </button>
+            </div>
+            <div>
+              <CardTitle className="text-base font-semibold">
+                {mode === 'customer' ? 'Customer Registration' : 'Organization Registration'}
+              </CardTitle>
+              <CardDescription className="text-xs">
+                {mode === 'customer'
+                  ? 'Join queues, book appointments, and track live ticket status'
+                  : 'Provision a new hospital or service organization workspace'}
+              </CardDescription>
+            </div>
           </CardHeader>
+
           <CardContent>
             {error && (
-              <div className="mb-4 rounded-lg bg-red-500/10 border border-red-500/20 p-3 text-xs text-red-600 dark:text-red-400 font-medium">
-                {error}
+              <div className="mb-4 flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
               </div>
             )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Input
                   label="First Name"
                   placeholder="Jane"
@@ -83,34 +145,40 @@ export function RegisterPage() {
                 />
               </div>
 
-              <Input
-                label="Organization Name"
-                placeholder="Apex Healthcare Ltd"
-                value={formData.organizationName}
-                onChange={(e) => setFormData({ ...formData, organizationName: e.target.value })}
-                required
-              />
+              {mode === 'organization' && (
+                <Input
+                  label="Organization / Hospital Name"
+                  placeholder="City Medical Center"
+                  value={formData.organizationName}
+                  onChange={(e) => setFormData({ ...formData, organizationName: e.target.value })}
+                  required
+                />
+              )}
 
               <Input
-                label="Work Email"
+                label="Email Address"
                 type="email"
-                placeholder="jane@apexhealth.com"
+                placeholder="name@example.com"
                 value={formData.email}
                 onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                autoComplete="email"
                 required
               />
 
               <Input
                 label="Password"
                 type="password"
-                placeholder="At least 8 chars, 1 uppercase, 1 number"
+                placeholder="Minimum 8 characters"
                 value={formData.password}
                 onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                autoComplete="new-password"
                 required
               />
 
-              <Button type="submit" className="w-full" size="lg" isLoading={isLoading}>
-                <span>Create Organization & Account</span>
+              <Button type="submit" className="w-full" isLoading={isLoading}>
+                <span>
+                  {mode === 'customer' ? 'Create Customer Account' : 'Create Organization'}
+                </span>
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </form>
@@ -118,8 +186,8 @@ export function RegisterPage() {
         </Card>
 
         <div className="text-center text-xs text-muted-foreground">
-          Already registered?{' '}
-          <Link to="/login" className="font-semibold text-primary hover:underline">
+          Already have an account?{' '}
+          <Link to="/login" className="font-medium text-primary hover:underline">
             Sign in
           </Link>
         </div>
