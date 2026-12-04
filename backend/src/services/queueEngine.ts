@@ -1,6 +1,7 @@
 import { getSupabaseAdmin } from '../config/supabase.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { recordAuditLog } from './auditService.js';
+import { notificationService } from './notificationService.js';
 import {
   QueueTicket,
   QueueTicketStatus,
@@ -44,18 +45,48 @@ export class QueueEngine {
   async generateToken(dto: GenerateTokenDTO, actor?: AuthenticatedUser): Promise<QueueTicket> {
     const supabase = getSupabaseAdmin();
 
-    // 1. Verify service and retrieve service metadata
+    // 1. Verify service, department, branch, and organization relationships & active status
     const { data: service, error: serviceError } = await supabase
       .from('services')
-      .select('*, departments(id, organization_id, branch_id)')
+      .select('*, departments(id, organization_id, branch_id, is_active)')
       .eq('id', dto.serviceId)
       .single();
 
-    if (serviceError || !service) {
+    if (serviceError || !service || !service.is_active) {
       throw new AppError('Service not found or inactive', 404);
     }
 
+    const dept = (service as any).departments;
+    if (!dept || !dept.is_active) {
+      throw new AppError('Department for this service is inactive', 400);
+    }
+
+    if (dto.departmentId && dto.departmentId !== service.department_id) {
+      throw new AppError('Selected service does not belong to the selected department', 400);
+    }
+
+    if (dept.branch_id !== dto.branchId) {
+      throw new AppError('Selected service does not belong to the selected branch', 400);
+    }
+
     const orgId = dto.organizationId || service.organization_id;
+    if (orgId !== service.organization_id) {
+      throw new AppError('Service does not belong to the specified organization', 400);
+    }
+
+    const { data: branch, error: branchError } = await supabase
+      .from('branches')
+      .select('id, organization_id, is_active, organizations!inner(id, is_active)')
+      .eq('id', dto.branchId)
+      .single();
+
+    if (branchError || !branch || !branch.is_active || !(branch as any).organizations?.is_active) {
+      throw new AppError('Branch or organization is not active', 400);
+    }
+    if (branch.organization_id !== orgId) {
+      throw new AppError('Branch does not belong to the specified organization', 400);
+    }
+
     const branchId = dto.branchId;
     const deptId = dto.departmentId || service.department_id;
     const priority = dto.priorityLevel || PriorityLevel.REGULAR;
@@ -102,6 +133,31 @@ export class QueueEngine {
       customerId = newCustomer.id;
     }
 
+    // 2b. Prevent duplicate active tickets for the same customer, branch, and service
+    if (!dto.isAppointment) {
+      const { data: existingActive } = await supabase
+        .from('queue_tickets')
+        .select('id, ticket_number, status')
+        .eq('branch_id', branchId)
+        .eq('service_id', dto.serviceId)
+        .eq('customer_id', customerId)
+        .in('status', [
+          QueueTicketStatus.WAITING,
+          QueueTicketStatus.CALLED,
+          QueueTicketStatus.SERVING,
+        ])
+        .limit(1)
+        .maybeSingle();
+
+      if (existingActive) {
+        throw new AppError(
+          `You already have an active ticket (${existingActive.ticket_number}) for this service.`,
+          409,
+          { existingTicketId: existingActive.id, ticketNumber: existingActive.ticket_number }
+        );
+      }
+    }
+
     // 3. Attempt PostgreSQL Atomic RPC generate_next_queue_token
     try {
       const { data: rpcTicket, error: rpcError } = await supabase.rpc('generate_next_queue_token', {
@@ -136,6 +192,16 @@ export class QueueEngine {
           entityType: 'QUEUE_TICKET',
           entityId: rpcTicket.id,
           newValues: { ticket_number: rpcTicket.ticket_number, priority },
+        });
+
+        await notificationService.createInAppNotification({
+          organizationId: orgId,
+          customerId,
+          ticketId: rpcTicket.id,
+          eventType: 'TICKET_GENERATED',
+          title: `Ticket ${rpcTicket.ticket_number} Issued`,
+          content: `Your queue ticket ${rpcTicket.ticket_number} for ${service.name} has been generated.`,
+          dedupKey: `TICKET_GENERATED_${rpcTicket.id}`,
         });
 
         return rpcTicket as QueueTicket;
@@ -228,6 +294,16 @@ export class QueueEngine {
       newValues: { ticket_number: ticketNumber, priority },
     });
 
+    await notificationService.createInAppNotification({
+      organizationId: orgId,
+      customerId,
+      ticketId: ticket.id,
+      eventType: 'TICKET_GENERATED',
+      title: `Ticket ${ticketNumber} Issued`,
+      content: `Your queue ticket ${ticketNumber} for ${service.name} has been generated.`,
+      dedupKey: `TICKET_GENERATED_${ticket.id}`,
+    });
+
     return ticket as QueueTicket;
   }
 
@@ -287,6 +363,26 @@ export class QueueEngine {
     };
   }
 
+  private assertStaffTicketScope(
+    ticket: { organization_id: string; branch_id: string; counter_id?: string | null },
+    actor: AuthenticatedUser,
+    counterId?: string
+  ): void {
+    if (actor.role !== UserRole.SUPER_ADMIN && actor.organization_id !== ticket.organization_id) {
+      throw new AppError('Forbidden: Ticket belongs to another organization', 403);
+    }
+    if (
+      (actor.role === UserRole.STAFF || actor.role === UserRole.BRANCH_MANAGER) &&
+      actor.branch_id &&
+      actor.branch_id !== ticket.branch_id
+    ) {
+      throw new AppError('Forbidden: Ticket belongs to another branch', 403);
+    }
+    if (counterId && ticket.counter_id && ticket.counter_id !== counterId) {
+      throw new AppError('Forbidden: Ticket is assigned to a different counter', 403);
+    }
+  }
+
   /**
    * Concurrency-safe atomic operation to call the next customer.
    * Utilizes row locking / SKIP LOCKED to guarantee no two staff members ever receive the same ticket.
@@ -322,6 +418,45 @@ export class QueueEngine {
       throw new AppError('Counter not found', 404);
     }
 
+    if (!counter.is_active) {
+      throw new AppError(`Counter '${counter.name}' is inactive`, 400);
+    }
+
+    if (actor.role !== UserRole.SUPER_ADMIN && actor.organization_id !== counter.organization_id) {
+      throw new AppError('Forbidden: Counter belongs to another organization', 403);
+    }
+    if (
+      (actor.role === UserRole.STAFF || actor.role === UserRole.BRANCH_MANAGER) &&
+      actor.branch_id &&
+      actor.branch_id !== counter.branch_id
+    ) {
+      throw new AppError('Forbidden: Counter belongs to another branch', 403);
+    }
+
+    if (actor.role === UserRole.STAFF && resolvedStaffId) {
+      const [{ data: counterAssign }, { data: staffAssign }] = await Promise.all([
+        supabase
+          .from('staff_assignments')
+          .select('staff_id')
+          .eq('counter_id', counterId)
+          .eq('is_active', true)
+          .maybeSingle(),
+        supabase
+          .from('staff_assignments')
+          .select('counter_id')
+          .eq('staff_id', resolvedStaffId)
+          .eq('is_active', true)
+          .maybeSingle(),
+      ]);
+
+      if (counterAssign && counterAssign.staff_id !== resolvedStaffId) {
+        throw new AppError('Forbidden: This counter is assigned to another staff member', 403);
+      }
+      if (staffAssign && staffAssign.counter_id !== counterId) {
+        throw new AppError('Forbidden: You are currently assigned to a different counter', 403);
+      }
+    }
+
     // Guard: Prevent orphaning if counter already has an active serving/called ticket
     if (counter.current_ticket_id) {
       const { data: activeTicket } = await supabase
@@ -348,6 +483,16 @@ export class QueueEngine {
       });
 
       if (!rpcError && rpcTicket) {
+        await notificationService.createInAppNotification({
+          organizationId: rpcTicket.organization_id,
+          customerId: rpcTicket.customer_id,
+          ticketId: rpcTicket.id,
+          eventType: 'TICKET_CALLED',
+          title: `Ticket ${rpcTicket.ticket_number} Called`,
+          content: `Please proceed to ${counter.name} (#${counter.number}).`,
+          dedupKey: `TICKET_CALLED_${rpcTicket.id}`,
+        });
+        await this.notifyApproachingTickets(counter.branch_id, rpcTicket.service_id);
         return rpcTicket as QueueTicket;
       }
     } catch {
@@ -424,7 +569,47 @@ export class QueueEngine {
       metadata: { counter_id: counterId, counter_number: counter.number },
     });
 
+    await notificationService.createInAppNotification({
+      organizationId: updatedTicket.organization_id,
+      customerId: updatedTicket.customer_id,
+      ticketId: updatedTicket.id,
+      eventType: 'TICKET_CALLED',
+      title: `Ticket ${updatedTicket.ticket_number} Called`,
+      content: `Please proceed to ${counter.name} (#${counter.number}).`,
+      dedupKey: `TICKET_CALLED_${updatedTicket.id}`,
+    });
+    await this.notifyApproachingTickets(counter.branch_id, updatedTicket.service_id);
+
     return updatedTicket as QueueTicket;
+  }
+
+  private async notifyApproachingTickets(branchId: string, serviceId: string): Promise<void> {
+    const supabase = getSupabaseAdmin();
+    const { data: nextWaiting } = await supabase
+      .from('queue_tickets')
+      .select('id, organization_id, customer_id, ticket_number')
+      .eq('branch_id', branchId)
+      .eq('service_id', serviceId)
+      .eq('status', QueueTicketStatus.WAITING)
+      .order('priority_score', { ascending: false })
+      .order('issued_at', { ascending: true })
+      .limit(2);
+
+    for (let idx = 0; idx < (nextWaiting || []).length; idx++) {
+      const t = nextWaiting![idx];
+      await notificationService.createInAppNotification({
+        organizationId: t.organization_id,
+        customerId: t.customer_id,
+        ticketId: t.id,
+        eventType: 'TICKET_APPROACHING',
+        title: `Turn Approaching — ${t.ticket_number}`,
+        content:
+          idx === 0
+            ? `You are next in line for your service (${t.ticket_number}). Please stay nearby.`
+            : `Your ticket ${t.ticket_number} is approaching (2nd in line).`,
+        dedupKey: `TICKET_APPROACHING_${t.id}`,
+      });
+    }
   }
 
   /**
@@ -442,6 +627,7 @@ export class QueueEngine {
     if (error || !ticket) {
       throw new AppError('Ticket not found', 404);
     }
+    this.assertStaffTicketScope(ticket, actor, counterId);
 
     if (ticket.status !== QueueTicketStatus.CALLED) {
       throw new AppError(`Cannot recall ticket in status '${ticket.status}'. Must be CALLED`, 400);
@@ -488,6 +674,7 @@ export class QueueEngine {
       .single();
 
     if (error || !ticket) throw new AppError('Ticket not found', 404);
+    this.assertStaffTicketScope(ticket, actor, counterId);
 
     if (ticket.status !== QueueTicketStatus.CALLED) {
       throw new AppError(`Invalid transition: Cannot start service from status '${ticket.status}'. Must be CALLED.`, 400);
@@ -501,10 +688,11 @@ export class QueueEngine {
         updated_at: new Date().toISOString(),
       })
       .eq('id', ticketId)
+      .eq('status', QueueTicketStatus.CALLED)
       .select()
-      .single();
+      .maybeSingle();
 
-    if (updateError || !updated) throw new AppError('Failed to start service', 500);
+    if (updateError || !updated) throw new AppError('Failed to start service (concurrent state change)', 409);
 
     await supabase.from('queue_events').insert({
       ticket_id: ticketId,
@@ -514,6 +702,16 @@ export class QueueEngine {
       previous_status: QueueTicketStatus.CALLED,
       new_status: QueueTicketStatus.SERVING,
       counter_id: counterId,
+    });
+
+    await notificationService.createInAppNotification({
+      organizationId: updated.organization_id,
+      customerId: updated.customer_id,
+      ticketId: updated.id,
+      eventType: 'TICKET_SERVING',
+      title: `Service Started — ${updated.ticket_number}`,
+      content: `Your service for ticket ${updated.ticket_number} has started.`,
+      dedupKey: `TICKET_SERVING_${updated.id}`,
     });
 
     return updated as QueueTicket;
@@ -537,6 +735,7 @@ export class QueueEngine {
       .single();
 
     if (error || !ticket) throw new AppError('Ticket not found', 404);
+    this.assertStaffTicketScope(ticket, actor, counterId);
 
     if (ticket.status !== QueueTicketStatus.SERVING) {
       throw new AppError(`Invalid transition: Cannot complete ticket with status '${ticket.status}'. Must be SERVING.`, 400);
@@ -551,10 +750,11 @@ export class QueueEngine {
         updated_at: new Date().toISOString(),
       })
       .eq('id', ticketId)
+      .eq('status', QueueTicketStatus.SERVING)
       .select()
-      .single();
+      .maybeSingle();
 
-    if (updateError || !updated) throw new AppError('Failed to complete ticket', 500);
+    if (updateError || !updated) throw new AppError('Failed to complete ticket (concurrent state change)', 409);
 
     // Free up counter
     await supabase
@@ -577,6 +777,16 @@ export class QueueEngine {
       metadata: { notes },
     });
 
+    await notificationService.createInAppNotification({
+      organizationId: updated.organization_id,
+      customerId: updated.customer_id,
+      ticketId: updated.id,
+      eventType: 'TICKET_COMPLETED',
+      title: `Service Completed — ${updated.ticket_number}`,
+      content: `Your service for ticket ${updated.ticket_number} is now complete. Thank you for visiting!`,
+      dedupKey: `TICKET_COMPLETED_${updated.id}`,
+    });
+
     return updated as QueueTicket;
   }
 
@@ -593,6 +803,7 @@ export class QueueEngine {
       .single();
 
     if (error || !ticket) throw new AppError('Ticket not found', 404);
+    this.assertStaffTicketScope(ticket, actor, counterId);
 
     if (ticket.status !== QueueTicketStatus.CALLED) {
       throw new AppError(`Invalid transition: Cannot mark no-show for status '${ticket.status}'. Must be CALLED.`, 400);
@@ -605,10 +816,11 @@ export class QueueEngine {
         updated_at: new Date().toISOString(),
       })
       .eq('id', ticketId)
+      .eq('status', QueueTicketStatus.CALLED)
       .select()
-      .single();
+      .maybeSingle();
 
-    if (updateError || !updated) throw new AppError('Failed to mark no-show', 500);
+    if (updateError || !updated) throw new AppError('Failed to mark no-show (concurrent state change)', 409);
 
     await supabase
       .from('counters')
@@ -627,6 +839,16 @@ export class QueueEngine {
       previous_status: QueueTicketStatus.CALLED,
       new_status: QueueTicketStatus.NO_SHOW,
       counter_id: counterId,
+    });
+
+    await notificationService.createInAppNotification({
+      organizationId: updated.organization_id,
+      customerId: updated.customer_id,
+      ticketId: updated.id,
+      eventType: 'TICKET_NO_SHOW',
+      title: `Missed Turn — ${updated.ticket_number}`,
+      content: `Ticket ${updated.ticket_number} was marked as No-Show. Please contact reception if you need assistance.`,
+      dedupKey: `TICKET_NO_SHOW_${updated.id}`,
     });
 
     return updated as QueueTicket;
@@ -875,6 +1097,16 @@ export class QueueEngine {
       metadata: { reason },
     });
 
+    await notificationService.createInAppNotification({
+      organizationId: updated.organization_id,
+      customerId: updated.customer_id,
+      ticketId: updated.id,
+      eventType: 'TICKET_CANCELLED',
+      title: `Ticket Cancelled — ${updated.ticket_number}`,
+      content: `Your queue ticket ${updated.ticket_number} has been cancelled.`,
+      dedupKey: `TICKET_CANCELLED_${updated.id}`,
+    });
+
     return updated as QueueTicket;
   }
 
@@ -956,12 +1188,33 @@ export class QueueEngine {
 
     if (error || !ticket) throw new AppError('Ticket not found', 404);
 
-    // Enforce customer ownership check
-    if (actor && actor.role === UserRole.CUSTOMER) {
-      const customerUserId = (ticket.customers as any)?.user_id;
-      if (customerUserId && customerUserId !== actor.id) {
+    // Enforce customer & tenant ownership check
+    const customerUserId = (ticket.customers as any)?.user_id ?? null;
+    if (customerUserId) {
+      if (!actor) {
+        throw new AppError('Authentication required to view this ticket', 401);
+      }
+      if (actor.role === UserRole.CUSTOMER && customerUserId !== actor.id) {
         throw new AppError('Forbidden: You can only view your own ticket details', 403);
       }
+      if (
+        actor.role !== UserRole.SUPER_ADMIN &&
+        actor.role !== UserRole.CUSTOMER &&
+        actor.organization_id !== ticket.organization_id
+      ) {
+        throw new AppError('Forbidden: Ticket belongs to another organization', 403);
+      }
+    } else if (actor) {
+      if (actor.role === UserRole.CUSTOMER) {
+        throw new AppError('Forbidden: You can only view your own ticket details', 403);
+      }
+      if (actor.role !== UserRole.SUPER_ADMIN && actor.organization_id !== ticket.organization_id) {
+        throw new AppError('Forbidden: Ticket belongs to another organization', 403);
+      }
+    } else if (ticket.customers) {
+      // Unauthenticated guest lookup: redact private contact PII
+      (ticket.customers as any).phone = null;
+      (ticket.customers as any).email = null;
     }
 
     // Calculate position in queue if WAITING
@@ -988,10 +1241,12 @@ export class QueueEngine {
       .limit(1);
 
     const currentlyServing = servingTickets && servingTickets.length > 0 ? servingTickets[0].ticket_number : null;
+    const peopleAhead = ticket.status === QueueTicketStatus.WAITING ? Math.max(0, queuePosition - 1) : 0;
 
     return {
       ...ticket,
       queue_position: queuePosition,
+      people_ahead: peopleAhead,
       currently_serving: currentlyServing,
     };
   }
@@ -1002,18 +1257,33 @@ export class QueueEngine {
   async getTicketEvents(ticketId: string, actor?: AuthenticatedUser) {
     const supabase = getSupabaseAdmin();
 
-    if (actor && actor.role === UserRole.CUSTOMER) {
-      // Validate customer owns this ticket
-      const { data: ticket } = await supabase
-        .from('queue_tickets')
-        .select('customer_id, customers(user_id)')
-        .eq('id', ticketId)
-        .single();
+    const { data: ticketRow, error: ticketLookupErr } = await supabase
+      .from('queue_tickets')
+      .select('organization_id, customers(user_id)')
+      .eq('id', ticketId)
+      .single();
 
-      const customerUserId = (ticket?.customers as any)?.user_id;
-      if (customerUserId && customerUserId !== actor.id) {
+    if (ticketLookupErr || !ticketRow) {
+      throw new AppError('Ticket not found', 404);
+    }
+
+    const customerUserId = (ticketRow.customers as any)?.user_id ?? null;
+    if (customerUserId) {
+      if (!actor) {
+        throw new AppError('Authentication required to view ticket events', 401);
+      }
+      if (actor.role === UserRole.CUSTOMER && customerUserId !== actor.id) {
         throw new AppError('Forbidden: You can only view events for your own tickets', 403);
       }
+      if (
+        actor.role !== UserRole.SUPER_ADMIN &&
+        actor.role !== UserRole.CUSTOMER &&
+        actor.organization_id !== ticketRow.organization_id
+      ) {
+        throw new AppError('Forbidden: Ticket belongs to another organization', 403);
+      }
+    } else if (actor?.role === UserRole.CUSTOMER) {
+      throw new AppError('Forbidden: You can only view events for your own tickets', 403);
     }
 
     const { data, error } = await supabase
@@ -1033,6 +1303,58 @@ export class QueueEngine {
     }
 
     return data || [];
+  }
+
+  /**
+   * Lists tickets belonging to the authenticated customer across organizations
+   */
+  async getCustomerTickets(userId: string) {
+    const supabase = getSupabaseAdmin();
+    const { data: customerRows, error: custErr } = await supabase
+      .from('customers')
+      .select('id')
+      .eq('user_id', userId);
+
+    if (custErr) {
+      throw new AppError(`Failed to resolve customer records: ${custErr.message}`, 500);
+    }
+
+    const customerIds = (customerRows || []).map((c) => c.id);
+    if (customerIds.length === 0) return [];
+
+    const { data: tickets, error } = await supabase
+      .from('queue_tickets')
+      .select(
+        '*, organizations(id, name), branches(id, name, code, city), departments(id, name), services(id, name, prefix), counters!queue_tickets_counter_id_fkey(id, name, number)'
+      )
+      .in('customer_id', customerIds)
+      .order('issued_at', { ascending: false })
+      .limit(25);
+
+    if (error) {
+      throw new AppError(`Failed to fetch customer tickets: ${error.message}`, 500);
+    }
+
+    const enriched = await Promise.all(
+      (tickets || []).map(async (ticket: any) => {
+        let queuePosition = 0;
+        if (ticket.status === QueueTicketStatus.WAITING) {
+          const { count } = await supabase
+            .from('queue_tickets')
+            .select('id', { count: 'exact', head: true })
+            .eq('branch_id', ticket.branch_id)
+            .eq('service_id', ticket.service_id)
+            .eq('status', QueueTicketStatus.WAITING)
+            .or(
+              `priority_score.gt.${ticket.priority_score},and(priority_score.eq.${ticket.priority_score},issued_at.lt.${ticket.issued_at})`
+            );
+          queuePosition = (count || 0) + 1;
+        }
+        return { ...ticket, queue_position: queuePosition };
+      })
+    );
+
+    return enriched;
   }
 
   /**

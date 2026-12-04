@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Layers, ArrowRight, AlertCircle } from 'lucide-react';
+import { Activity, ArrowRight, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
 import { UserRole } from '@smart-queue/shared';
 import { Button } from '../../components/ui/Button.js';
 import { Input } from '../../components/ui/Input.js';
+import { Alert } from '../../components/ui/Alert.js';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/Card.js';
 
 export function LoginPage() {
@@ -37,87 +38,130 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4 py-12">
-      <div className="w-full max-w-md space-y-6">
-        {/* Brand Header */}
-        <div className="flex flex-col items-center text-center space-y-2">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <Layers className="h-5 w-5" />
+    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-background">
+      {/* Left Enterprise Context Panel */}
+      <div className="hidden lg:flex lg:col-span-5 flex-col justify-between border-r border-border bg-slate-900 text-slate-100 p-10">
+        <div>
+          <Link to="/" className="inline-flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary text-white">
+              <Activity className="h-4 w-4" />
+            </div>
+            <span className="text-sm font-semibold tracking-tight text-white">Smart Queue 2.0</span>
+          </Link>
+
+          <div className="mt-14 space-y-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-400">
+              Unified Operations Access
+            </p>
+            <h2 className="text-2xl font-semibold tracking-tight text-white leading-snug">
+              Sign in to manage queues, appointments, and live service counters.
+            </h2>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              Your workspace is automatically routed by role—whether you are tracking a visit,
+              operating a counter, or overseeing multi-branch throughput.
+            </p>
           </div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            Smart Queue 2.0
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Sign in to your customer or operations account
-          </p>
+
+          <div className="mt-10 space-y-3 border-t border-slate-800 pt-6 text-xs text-slate-300">
+            <div className="flex items-center gap-2.5">
+              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+              <span>Role-scoped access for Super Admins, Branch Managers, Staff &amp; Customers</span>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+              <span>Real-time counter synchronization and atomic ticket locking</span>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <ShieldCheck className="h-4 w-4 text-blue-400 shrink-0" />
+              <span>Tenant-isolated data protection backed by Supabase Auth</span>
+            </div>
+          </div>
         </div>
 
-        {/* Sign In Card */}
-        <Card className="border-border shadow-sm">
-          <CardHeader className="space-y-1 pb-4">
-            <CardTitle className="text-lg font-semibold">Sign in</CardTitle>
-            <CardDescription>
-              Enter your registered email and password
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {error && (
-              <div className="mb-4 flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
-                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
+        <div className="text-xs text-slate-400">
+          Need a customer ticket without signing in first?{' '}
+          <Link to="/customer" className="text-blue-400 hover:underline font-medium">
+            Open Customer Portal
+          </Link>
+        </div>
+      </div>
+
+      {/* Right Sign In Form */}
+      <div className="lg:col-span-7 flex flex-col items-center justify-center px-4 py-10 sm:px-6">
+        <div className="w-full max-w-md space-y-6">
+          <div className="flex items-center justify-between lg:hidden pb-2 border-b border-border">
+            <Link to="/" className="inline-flex items-center gap-2">
+              <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
+                <Activity className="h-4 w-4" />
               </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <Input
-                label="Email Address"
-                type="email"
-                placeholder="name@organization.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="email"
-                required
-              />
-
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-sm font-medium text-foreground">Password</label>
-                  <Link
-                    to="/forgot-password"
-                    className="text-xs font-medium text-primary hover:underline"
-                  >
-                    Forgot password?
-                  </Link>
-                </div>
-                <Input
-                  type="password"
-                  placeholder="Enter your password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
-                  required
-                />
-              </div>
-
-              <Button type="submit" className="w-full" isLoading={isLoading}>
-                <span>Sign In</span>
-                <ArrowRight className="ml-2 h-4 w-4" />
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-
-        {/* Footer Links */}
-        <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
-          <div>
-            New to Smart Queue?{' '}
-            <Link to="/register" className="font-medium text-primary hover:underline">
-              Create an account
+              <span className="text-sm font-semibold text-foreground">Smart Queue 2.0</span>
+            </Link>
+            <Link to="/customer" className="text-xs font-medium text-primary hover:underline">
+              Customer Portal
             </Link>
           </div>
-          <div>
-            <Link to="/customer" className="hover:text-foreground transition-colors">
-              Continue to Customer Queue Portal
+
+          <Card>
+            <CardHeader className="space-y-1 pb-4">
+              <CardTitle className="text-lg font-semibold">Sign in to your account</CardTitle>
+              <CardDescription>
+                Enter your registered email address and password
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {error && <Alert variant="error" message={error} className="mb-4" />}
+
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <Input
+                  label="Email Address"
+                  type="email"
+                  placeholder="name@organization.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="email"
+                  required
+                />
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="login-password" className="text-xs font-medium text-foreground">
+                      Password
+                    </label>
+                    <Link
+                      to="/forgot-password"
+                      className="text-xs font-medium text-primary hover:underline"
+                    >
+                      Forgot password?
+                    </Link>
+                  </div>
+                  <Input
+                    id="login-password"
+                    type="password"
+                    placeholder="Enter your password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="current-password"
+                    required
+                  />
+                </div>
+
+                <Button type="submit" className="w-full" size="lg" isLoading={isLoading}>
+                  <span>Sign In</span>
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>
+              New to Smart Queue?{' '}
+              <Link to="/register" className="font-medium text-primary hover:underline">
+                Create an account
+              </Link>
+            </span>
+            <Link to="/register?mode=organization" className="hover:text-foreground transition-colors">
+              Register an organization
             </Link>
           </div>
         </div>

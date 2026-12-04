@@ -44,50 +44,76 @@ export class WhatsAppClient {
       };
     }
 
-    try {
-      const url = `https://graph.facebook.com/v20.0/${this.phoneNumberId}/messages`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${this.apiToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
+    const maxAttempts = 3;
+    const url = `https://graph.facebook.com/v20.0/${this.phoneNumberId}/messages`;
 
-      const data = (await response.json()) as WhatsAppSendMessageResponse & { error?: { message: string } };
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${this.apiToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+        });
 
-      if (!response.ok) {
-        logger.error(`[WhatsApp API Error] HTTP ${response.status}:`, data.error || data);
+        const data = (await response.json()) as WhatsAppSendMessageResponse & { error?: { message: string } };
+
+        if (!response.ok) {
+          const errorMsg = data.error?.message || `HTTP ${response.status} failed`;
+          const isTransient = response.status === 429 || response.status >= 500;
+          logger.error(`[WhatsApp API Error] HTTP ${response.status} (attempt ${attempt}/${maxAttempts}): ${errorMsg}`);
+
+          if (isTransient && attempt < maxAttempts) {
+            await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+            continue;
+          }
+
+          return {
+            success: false,
+            messageId: '',
+            isSimulated: false,
+            status: 'failed',
+            error: errorMsg,
+            rawResponse: data,
+          };
+        }
+
+        const messageId = data.messages?.[0]?.id || `wa_${Date.now()}`;
+        return {
+          success: true,
+          messageId,
+          isSimulated: false,
+          status: 'sent',
+          rawResponse: data,
+        };
+      } catch (err: unknown) {
+        const errorMsg = err instanceof Error ? err.message : 'Unknown network error';
+        logger.error(`[WhatsApp Network Error] (attempt ${attempt}/${maxAttempts}): ${errorMsg}`);
+
+        if (attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+          continue;
+        }
+
         return {
           success: false,
           messageId: '',
           isSimulated: false,
           status: 'failed',
-          error: data.error?.message || `HTTP ${response.status} failed`,
-          rawResponse: data,
+          error: errorMsg,
         };
       }
-
-      const messageId = data.messages?.[0]?.id || `wa_${Date.now()}`;
-      return {
-        success: true,
-        messageId,
-        isSimulated: false,
-        status: 'sent',
-        rawResponse: data,
-      };
-    } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : 'Unknown network error';
-      logger.error('[WhatsApp Network Error]:', err);
-      return {
-        success: false,
-        messageId: '',
-        isSimulated: false,
-        status: 'failed',
-        error: errorMsg,
-      };
     }
+
+    return {
+      success: false,
+      messageId: '',
+      isSimulated: false,
+      status: 'failed',
+      error: 'Max retry attempts exceeded',
+    };
   }
 }
 

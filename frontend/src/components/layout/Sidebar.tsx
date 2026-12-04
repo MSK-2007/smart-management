@@ -13,6 +13,7 @@ import {
   BrainCircuit,
   MessageSquare,
   ExternalLink,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
 import { UserRole } from '@smart-queue/shared';
@@ -109,6 +110,17 @@ export function Sidebar({ collapsed = false, onNavigate }: SidebarProps) {
           to: '/admin/settings',
           icon: Settings,
           roles: [UserRole.SUPER_ADMIN, UserRole.ADMIN],
+        },
+      ],
+    },
+    {
+      label: 'Platform',
+      items: [
+        {
+          name: 'Platform Governance',
+          to: '/admin/platform',
+          icon: ShieldCheck,
+          roles: [UserRole.SUPER_ADMIN],
         },
       ],
     },

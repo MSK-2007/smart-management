@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useAuth } from '../../context/AuthContext.js';
 import { api } from '../../lib/api.js';
+import { useOrgBranchScope } from '../../hooks/useOrgBranchScope.js';
 import { Button } from '../../components/ui/Button.js';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/Card.js';
 import { Badge } from '../../components/ui/Badge.js';
@@ -10,89 +10,94 @@ import {
   TrendingUp,
   Users,
   Clock,
-  Sparkles,
   CheckCircle2,
   XCircle,
-  AlertTriangle,
+  AlertCircle,
   RefreshCw,
-  Sliders,
   BarChart3,
-  ShieldAlert,
-  ArrowRight,
-  ChevronRight,
+  UserX,
+  GitBranch,
+  Info,
 } from 'lucide-react';
 import {
-  Branch,
   CrowdPrediction,
   CounterAllocationRecommendation,
-  QueueForecast,
 } from '@smart-queue/shared';
 
 export function IntelligenceDashboardPage() {
-  const { user } = useAuth();
+  const {
+    organizations,
+    selectedOrgId,
+    setSelectedOrgId,
+    branches,
+    selectedBranchId,
+    setSelectedBranchId,
+    isLoadingScope,
+    scopeError,
+    isSuperAdmin,
+  } = useOrgBranchScope();
 
-  const [branches, setBranches] = useState<Branch[]>([]);
-  const [selectedBranchId, setSelectedBranchId] = useState<string>('');
-
-  // Intelligence Data States
-  const [crowd, setCrowd] = useState<CrowdPrediction | null>(null);
+  const [windowDays, setWindowDays] = useState<'7' | '30' | '90'>('30');
+  const [crowd, setCrowd] = useState<any | null>(null);
   const [forecasts, setForecasts] = useState<any[]>([]);
   const [recommendations, setRecommendations] = useState<CounterAllocationRecommendation[]>([]);
+  const [analytics, setAnalytics] = useState<any | null>(null);
+  const [branchComparison, setBranchComparison] = useState<any[]>([]);
+
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  // Load branches
-  useEffect(() => {
-    async function loadBranches() {
-      try {
-        const res = await api.get<Branch[]>('/branches');
-        if (res.success && res.data) {
-          const active = res.data.filter((b) => b.is_active);
-          setBranches(active);
-          if (active.length > 0 && !selectedBranchId) {
-            setSelectedBranchId(active[0].id);
-          }
-        }
-      } catch (err) {
-        console.error(err);
-      }
-    }
-    loadBranches();
-  }, [selectedBranchId]);
-
-  // Fetch overview intelligence for selected branch
   const fetchIntelligenceData = useCallback(async () => {
-    if (!selectedBranchId) return;
+    if (!selectedBranchId) {
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
+    setError(null);
     try {
-      const res = await api.get<any>(`/intelligence/overview/${selectedBranchId}`);
-      if (res.success && res.data) {
-        setCrowd(res.data.crowd);
-        setForecasts(res.data.forecasts || []);
-        setRecommendations(res.data.recommendations || []);
+      const compQuery = selectedOrgId
+        ? `?organizationId=${encodeURIComponent(selectedOrgId)}&days=${windowDays}`
+        : `?days=${windowDays}`;
+
+      const [overviewRes, analyticsRes, compRes] = await Promise.all([
+        api.get<any>(`/intelligence/overview/${selectedBranchId}`),
+        api.get<any>(`/intelligence/analytics/${selectedBranchId}?days=${windowDays}`),
+        api.get<any[]>(`/intelligence/branch-comparison${compQuery}`),
+      ]);
+
+      if (overviewRes.success && overviewRes.data) {
+        setCrowd(overviewRes.data.crowd);
+        setForecasts(overviewRes.data.forecasts || []);
+        setRecommendations(overviewRes.data.recommendations || []);
       }
-    } catch (err) {
-      console.error('Failed to load intelligence data:', err);
+      if (analyticsRes.success && analyticsRes.data) {
+        setAnalytics(analyticsRes.data);
+      }
+      if (compRes.success && Array.isArray(compRes.data)) {
+        setBranchComparison(compRes.data);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Failed to load intelligence and analytics data');
     } finally {
       setIsLoading(false);
     }
-  }, [selectedBranchId]);
+  }, [selectedBranchId, selectedOrgId, windowDays]);
 
   useEffect(() => {
-    fetchIntelligenceData();
-    const interval = setInterval(fetchIntelligenceData, 15000);
-    return () => clearInterval(interval);
-  }, [fetchIntelligenceData]);
+    if (!isLoadingScope) {
+      fetchIntelligenceData();
+    }
+  }, [isLoadingScope, fetchIntelligenceData]);
 
   const handleApproveRec = async (id: string) => {
     setActionLoading(`approve-${id}`);
+    setError(null);
     try {
       const res = await api.post(`/intelligence/recommendations/${id}/approve`, {});
-      if (res.success) {
-        await fetchIntelligenceData();
-      }
+      if (res.success) await fetchIntelligenceData();
     } catch (err: any) {
-      alert(err.message || 'Failed to approve recommendation');
+      setError(err?.message || 'Failed to approve recommendation');
     } finally {
       setActionLoading(null);
     }
@@ -100,19 +105,16 @@ export function IntelligenceDashboardPage() {
 
   const handleDismissRec = async (id: string) => {
     setActionLoading(`dismiss-${id}`);
+    setError(null);
     try {
       const res = await api.post(`/intelligence/recommendations/${id}/dismiss`, {});
-      if (res.success) {
-        await fetchIntelligenceData();
-      }
+      if (res.success) await fetchIntelligenceData();
     } catch (err: any) {
-      alert(err.message || 'Failed to dismiss recommendation');
+      setError(err?.message || 'Failed to dismiss recommendation');
     } finally {
       setActionLoading(null);
     }
   };
-
-  const selectedBranch = branches.find((b) => b.id === selectedBranchId);
 
   const getCrowdBadgeVariant = (level?: string) => {
     switch (level) {
@@ -132,243 +134,320 @@ export function IntelligenceDashboardPage() {
   return (
     <div className="space-y-6">
       {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black text-slate-900 dark:text-white flex items-center gap-2.5">
-            <BrainCircuit className="w-7 h-7 text-indigo-600" />
-            Intelligence & Analytics Engine
+          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
+            <BrainCircuit className="w-6 h-6 text-primary" />
+            Queue Intelligence &amp; Analytics
           </h1>
-          <p className="text-sm text-slate-500">
-            Real-time algorithmic wait-time estimation, crowd projections, and automated counter allocation
+          <p className="text-xs text-muted-foreground mt-1">
+            Statistical wait-time estimates, peak-hour traffic, service durations, and no-show analysis from live Supabase records.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="w-56">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isSuperAdmin && organizations.length > 0 && (
+            <div className="w-44">
+              <Select
+                value={selectedOrgId}
+                onChange={(e) => setSelectedOrgId(e.target.value)}
+                options={organizations.map((o) => ({ label: o.name, value: o.id }))}
+              />
+            </div>
+          )}
+          {branches.length > 0 && (
+            <div className="w-48">
+              <Select
+                value={selectedBranchId}
+                onChange={(e) => setSelectedBranchId(e.target.value)}
+                options={branches.map((b) => ({ label: b.name, value: b.id }))}
+              />
+            </div>
+          )}
+          <div className="w-36">
             <Select
-              value={selectedBranchId}
-              onChange={(e) => setSelectedBranchId(e.target.value)}
-              options={branches.map((b) => ({ label: b.name, value: b.id }))}
-              placeholder="Select Branch"
+              value={windowDays}
+              onChange={(e) => setWindowDays(e.target.value as '7' | '30' | '90')}
+              options={[
+                { label: 'Last 7 Days', value: '7' },
+                { label: 'Last 30 Days', value: '30' },
+                { label: 'Last 90 Days', value: '90' },
+              ]}
             />
           </div>
-          <Button variant="outline" size="sm" onClick={fetchIntelligenceData}>
-            <RefreshCw className="w-4 h-4 mr-1.5" />
+          <Button variant="outline" size="sm" onClick={fetchIntelligenceData} disabled={isLoading}>
+            <RefreshCw className={`w-4 h-4 mr-1.5 ${isLoading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
         </div>
       </div>
 
-      {/* TOP INTELLIGENCE METRICS CARDS */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* Card 1: Crowd Level & Projections */}
-        <Card className="border-2 border-indigo-500/20 shadow-md">
-          <CardHeader className="pb-2">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-base font-bold flex items-center gap-2">
-                <Users className="w-4 h-4 text-indigo-600" />
-                Crowd Density Estimation
-              </CardTitle>
-              <Badge variant={getCrowdBadgeVariant(crowd?.current_level)}>
-                {crowd?.current_level || 'ANALYZING'}
-              </Badge>
-            </div>
-            <CardDescription>Queue-demand-based capacity analysis</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div>
-              <div className="flex justify-between text-xs text-slate-500 mb-1">
-                <span>Facility Utilization</span>
-                <span className="font-bold text-slate-900 dark:text-white">
-                  {crowd?.utilization_rate || 0}%
-                </span>
-              </div>
-              <div className="w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-blue-500 via-amber-500 to-red-500 rounded-full transition-all duration-500"
-                  style={{ width: `${Math.min(100, crowd?.utilization_rate || 10)}%` }}
-                />
-              </div>
-            </div>
+      {(error || scopeError) && (
+        <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{error || scopeError}</span>
+        </div>
+      )}
 
-            <div className="grid grid-cols-3 gap-2 text-center text-xs p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-              <div>
-                <span className="text-slate-400 block">+30 min</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">
-                  {crowd?.predicted_level_30m || 'LOW'}
-                </span>
-              </div>
-              <div className="border-x border-slate-200 dark:border-slate-800">
-                <span className="text-slate-400 block">+1 hour</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">
-                  {crowd?.predicted_level_1h || 'MODERATE'}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-400 block">+2 hours</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">
-                  {crowd?.predicted_level_2h || 'HIGH'}
-                </span>
-              </div>
-            </div>
-          </CardContent>
+      {analytics?.disclaimer && (
+        <div className="flex items-start gap-2 rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+          <Info className="h-4 w-4 shrink-0 mt-0.5 text-primary" />
+          <span>{analytics.disclaimer}</span>
+        </div>
+      )}
+
+      {!selectedBranchId && !isLoadingScope ? (
+        <Card className="p-8 text-center text-xs text-muted-foreground">
+          Select or create a branch to inspect queue analytics.
         </Card>
-
-        {/* Card 2: Arrival Demand Forecast */}
-        <Card className="border-2 border-blue-500/20 shadow-md">
-          <CardHeader className="pb-2">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-base font-bold flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-blue-600" />
-                Arrival Demand Forecast
-              </CardTitle>
-              <Badge variant="primary">Time-Series v1.0</Badge>
-            </div>
-            <CardDescription>Predicted incoming customer arrivals</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="grid grid-cols-2 gap-3 text-center">
-              <div className="p-3 rounded-xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900">
-                <span className="text-xs text-slate-500 block font-medium">Next 1 Hour</span>
-                <span className="text-2xl font-black text-blue-600 mt-0.5 block">
-                  ~{forecasts.find((f) => f.window === '1H')?.predictedArrivals || 12}
-                </span>
-                <span className="text-[10px] text-slate-400">
-                  (Bounds: {forecasts.find((f) => f.window === '1H')?.lowerBound || 8} -{' '}
-                  {forecasts.find((f) => f.window === '1H')?.upperBound || 16})
-                </span>
-              </div>
-              <div className="p-3 rounded-xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900">
-                <span className="text-xs text-slate-500 block font-medium">Next 2 Hours</span>
-                <span className="text-2xl font-black text-indigo-600 mt-0.5 block">
-                  ~{forecasts.find((f) => f.window === '2H')?.predictedArrivals || 24}
-                </span>
-                <span className="text-[10px] text-slate-400">
-                  (Bounds: {forecasts.find((f) => f.window === '2H')?.lowerBound || 18} -{' '}
-                  {forecasts.find((f) => f.window === '2H')?.upperBound || 30})
-                </span>
-              </div>
-            </div>
-
-            <p className="text-xs text-slate-500 leading-relaxed text-center">
-              Incorporates historical arrival rates + confirmed scheduled appointments.
-            </p>
-          </CardContent>
-        </Card>
-
-        {/* Card 3: Model Health & Accuracy */}
-        <Card className="border-2 border-emerald-500/20 shadow-md">
-          <CardHeader className="pb-2">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-base font-bold flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-emerald-600" />
-                Algorithm Diagnostics
-              </CardTitle>
-              <Badge variant="success">Active</Badge>
-            </div>
-            <CardDescription>Real statistical estimation engine</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3 text-xs">
-            <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500">Wait Prediction Model:</span>
-              <span className="font-mono font-semibold">v1.0-statistical</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500">Confidence Metric:</span>
-              <span className="font-semibold text-emerald-600">85% High (Sampled History)</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500">Anti-Starvation Threshold:</span>
-              <span className="font-semibold">45 mins (+20 score boost)</span>
-            </div>
-            <div className="flex justify-between py-1">
-              <span className="text-slate-500">No-Show Risk Engine:</span>
-              <span className="font-mono font-semibold">v1.0-risk-heuristic</span>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* SMART COUNTER ALLOCATION RECOMMENDATIONS */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-lg font-bold flex items-center gap-2">
-                <Sliders className="w-5 h-5 text-indigo-600" />
-                Smart Counter Allocation Recommendations
-              </CardTitle>
-              <CardDescription>
-                System recommendations to rebalance customer lines. Operations require administrator confirmation.
-              </CardDescription>
-            </div>
-            <Badge variant="outline">
-              {recommendations.filter((r) => r.status === 'PENDING').length} Actionable
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent className="p-0">
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {recommendations.length === 0 ? (
-              <div className="p-12 text-center space-y-2">
-                <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
-                <h4 className="font-bold text-slate-800 dark:text-slate-200">
-                  Counters Are Optimally Allocated
-                </h4>
-                <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                  Current queue wait times and desk workloads are within optimal thresholds. No operational changes needed.
+      ) : isLoading && !analytics ? (
+        <div className="py-12 flex flex-col items-center justify-center space-y-3">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          <p className="text-xs text-muted-foreground">Computing analytics from Supabase...</p>
+        </div>
+      ) : (
+        <>
+          {/* Top KPI Row */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Card>
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Crowd Density</span>
+                  <Users className="w-4 h-4 text-primary" />
+                </div>
+                <div className="mt-2 flex items-center gap-2">
+                  <Badge variant={getCrowdBadgeVariant(crowd?.crowd_level || crowd?.predicted_crowd_level)}>
+                    {crowd?.crowd_level || crowd?.predicted_crowd_level || 'LOW'}
+                  </Badge>
+                </div>
+                <p className="mt-1.5 text-[11px] text-muted-foreground">
+                  {analytics?.volume?.waiting ?? 0} waiting · {analytics?.volume?.serving ?? 0} serving
                 </p>
-              </div>
-            ) : (
-              recommendations.map((rec) => (
-                <div
-                  key={rec.id || rec.reason}
-                  className="p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 hover:bg-slate-50/50 dark:hover:bg-slate-900/40"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="primary" className="font-bold">
-                        {rec.recommended_action.replace('_', ' ')}
-                      </Badge>
-                      <span className="text-xs font-semibold text-slate-500">
-                        Status: <strong className="text-slate-700 dark:text-slate-300">{rec.status}</strong>
-                      </span>
-                    </div>
-                    <p className="text-sm font-semibold text-slate-900 dark:text-white">{rec.reason}</p>
-                    <p className="text-xs text-indigo-600 font-medium">
-                      Expected Impact: ~{rec.expected_impact?.wait_reduction_minutes || 6}m wait reduction (
-                      +{rec.expected_impact?.throughput_gain_percent || 25}% throughput)
-                    </p>
-                  </div>
+              </CardContent>
+            </Card>
 
-                  {rec.status === 'PENDING' && rec.id && (
-                    <div className="flex items-center gap-2 w-full sm:w-auto">
+            <Card>
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Queue Volume ({windowDays}d)</span>
+                  <BarChart3 className="w-4 h-4 text-indigo-500" />
+                </div>
+                <div className="mt-2 text-2xl font-bold tabular-nums text-foreground">
+                  {analytics?.volume?.totalTickets ?? 0}
+                </div>
+                <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+                  {analytics?.volume?.completed ?? 0} completed · {analytics?.volume?.cancelled ?? 0} cancelled
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Avg Wait (Estimated)</span>
+                  <Clock className="w-4 h-4 text-amber-500" />
+                </div>
+                <div className="mt-2 text-2xl font-bold tabular-nums text-foreground">
+                  {analytics?.serviceStats?.overallAvgWaitMinutes !== null &&
+                  analytics?.serviceStats?.overallAvgWaitMinutes !== undefined
+                    ? `~${analytics.serviceStats.overallAvgWaitMinutes}m`
+                    : 'Unavailable'}
+                </div>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  {analytics?.serviceStats?.explanation}
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Ticket No-Show Rate</span>
+                  <UserX className="w-4 h-4 text-destructive" />
+                </div>
+                <div className="mt-2 text-2xl font-bold tabular-nums text-foreground">
+                  {analytics?.noShowAnalysis?.ticketNoShowRatePct !== null &&
+                  analytics?.noShowAnalysis?.ticketNoShowRatePct !== undefined
+                    ? `${analytics.noShowAnalysis.ticketNoShowRatePct}%`
+                    : 'Insufficient data'}
+                </div>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  {analytics?.noShowAnalysis?.ticketNoShowCount ?? 0} no-show of {analytics?.noShowAnalysis?.ticketDecidedCount ?? 0} finalized
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Peak Hours & Service Duration Stats */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Card>
+              <CardHeader className="pb-3 border-b border-border">
+                <CardTitle className="text-base font-semibold flex items-center gap-2">
+                  <TrendingUp className="w-4 h-4 text-primary" />
+                  Peak-Hour Traffic ({analytics?.timezone || 'Local'})
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  {analytics?.peakHours?.explanation}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="pt-4">
+                {!analytics?.peakHours?.hasSufficientData ? (
+                  <div className="py-6 text-center text-xs text-muted-foreground">
+                    No ticket arrivals recorded in this {windowDays}-day window yet.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap gap-2">
+                      {analytics.peakHours.topPeakHours.map((p: any) => (
+                        <Badge key={p.hour} variant="outline" className="text-xs tabular-nums">
+                          Peak {p.label}: {p.ticketCount} ticket(s)
+                        </Badge>
+                      ))}
+                    </div>
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                      {analytics.peakHours.hourly
+                        .filter((h: any) => h.ticketCount > 0)
+                        .map((h: any) => {
+                          const maxCount = Math.max(
+                            1,
+                            ...analytics.peakHours.hourly.map((x: any) => x.ticketCount)
+                          );
+                          const pct = Math.round((h.ticketCount / maxCount) * 100);
+                          return (
+                            <div key={h.hour} className="flex items-center gap-3 text-xs">
+                              <span className="w-12 font-mono text-muted-foreground">{h.label}</span>
+                              <div className="flex-1 h-2 rounded bg-muted overflow-hidden">
+                                <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
+                              </div>
+                              <span className="w-8 text-right font-medium tabular-nums">{h.ticketCount}</span>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="pb-3 border-b border-border">
+                <CardTitle className="text-base font-semibold">Service Duration &amp; Wait Statistics</CardTitle>
+                <CardDescription className="text-xs">
+                  Actual measured service and wait durations compared against configured baselines
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="pt-4 space-y-2.5 max-h-72 overflow-y-auto">
+                {(analytics?.serviceStats?.services || []).length === 0 ? (
+                  <div className="py-6 text-center text-xs text-muted-foreground">
+                    No services configured for this branch.
+                  </div>
+                ) : (
+                  analytics.serviceStats.services.map((svc: any) => (
+                    <div key={svc.serviceId} className="rounded border border-border p-3 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-foreground">{svc.serviceName}</span>
+                        <Badge variant="outline" className="text-[10px]">
+                          {svc.estimateAvailability}
+                        </Badge>
+                      </div>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground tabular-nums">
+                        <span>Baseline: {svc.configuredDurationMinutes}m</span>
+                        <span>
+                          Actual Service:{' '}
+                          {svc.actualAvgServiceMinutes !== null ? `~${svc.actualAvgServiceMinutes}m` : 'N/A'}
+                        </span>
+                        <span>
+                          Actual Wait:{' '}
+                          {svc.actualAvgWaitMinutes !== null ? `~${svc.actualAvgWaitMinutes}m` : 'N/A'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">{svc.explanation}</p>
+                    </div>
+                  ))
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Branch-Level Comparison (where authorized) */}
+          {branchComparison.length > 1 && (
+            <Card>
+              <CardHeader className="pb-3 border-b border-border">
+                <CardTitle className="text-base font-semibold flex items-center gap-2">
+                  <GitBranch className="w-4 h-4 text-primary" />
+                  Branch Comparison ({windowDays}d)
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="pt-3 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-border text-muted-foreground">
+                      <th className="py-2 pr-4">Branch</th>
+                      <th className="py-2 pr-4">Tickets</th>
+                      <th className="py-2 pr-4">Completed</th>
+                      <th className="py-2 pr-4">No-Show Rate</th>
+                      <th className="py-2 pr-4">Est. Avg Wait</th>
+                      <th className="py-2">Appointments</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {branchComparison.map((row) => (
+                      <tr key={row.branchId}>
+                        <td className="py-2.5 pr-4 font-medium text-foreground">{row.branchName}</td>
+                        <td className="py-2.5 pr-4 tabular-nums">{row.totalTickets}</td>
+                        <td className="py-2.5 pr-4 tabular-nums">{row.completedTickets}</td>
+                        <td className="py-2.5 pr-4 tabular-nums">
+                          {row.noShowRatePct !== null ? `${row.noShowRatePct}%` : '—'}
+                        </td>
+                        <td className="py-2.5 pr-4 tabular-nums">
+                          {row.avgWaitMinutes !== null ? `~${row.avgWaitMinutes}m` : '—'}
+                        </td>
+                        <td className="py-2.5 tabular-nums">{row.appointmentCount}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Counter Recommendations & Forecasts */}
+          {recommendations.length > 0 && (
+            <Card>
+              <CardHeader className="pb-3 border-b border-border">
+                <CardTitle className="text-base font-semibold">Counter Allocation Recommendations</CardTitle>
+              </CardHeader>
+              <CardContent className="pt-4 space-y-2.5">
+                {recommendations.map((rec: any) => (
+                  <div key={rec.id} className="rounded border border-border p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div>
+                      <div className="font-semibold text-foreground">{rec.action_type}</div>
+                      <div className="text-muted-foreground">{rec.rationale}</div>
+                    </div>
+                    <div className="flex items-center gap-2">
                       <Button
                         size="sm"
-                        className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold"
-                        isLoading={actionLoading === `approve-${rec.id}`}
                         onClick={() => handleApproveRec(rec.id)}
+                        isLoading={actionLoading === `approve-${rec.id}`}
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
-                        Approve & Apply
+                        <CheckCircle2 className="mr-1 h-3.5 w-3.5" /> Approve
                       </Button>
                       <Button
                         size="sm"
                         variant="outline"
-                        isLoading={actionLoading === `dismiss-${rec.id}`}
                         onClick={() => handleDismissRec(rec.id)}
+                        isLoading={actionLoading === `dismiss-${rec.id}`}
                       >
-                        <XCircle className="w-3.5 h-3.5 mr-1 text-slate-400" />
-                        Dismiss
+                        <XCircle className="mr-1 h-3.5 w-3.5" /> Dismiss
                       </Button>
                     </div>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        </CardContent>
-      </Card>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+        </>
+      )}
     </div>
   );
 }

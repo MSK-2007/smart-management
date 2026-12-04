@@ -28,17 +28,21 @@ export class IVRService {
           id,
           ticket_number,
           daily_sequence,
+          priority_level,
           status,
           service_id,
           branch_id,
           counter_id,
-          issued_at,
-          counters(name)
+          issued_at
         `)
         .gte('issued_at', `${today}T00:00:00.000Z`)
         .order('issued_at', { ascending: false });
 
-      if (error || !tickets || tickets.length === 0) {
+      if (error) {
+        logger.error('[IVR Ticket Lookup DB Error]:', error.message);
+        return null;
+      }
+      if (!tickets || tickets.length === 0) {
         return null;
       }
 
@@ -62,6 +66,7 @@ export class IVRService {
           .from('queue_tickets')
           .select('*', { count: 'exact', head: true })
           .eq('branch_id', matched.branch_id)
+          .eq('service_id', matched.service_id)
           .eq('status', QueueTicketStatus.WAITING)
           .lt('issued_at', matched.issued_at);
 
@@ -77,14 +82,22 @@ export class IVRService {
         estimatedWaitMinutes = prediction.predictedWaitMinutes;
       }
 
-      const counterObj = matched.counters as unknown as { name?: string } | null;
+      let counterName: string | undefined;
+      if (matched.counter_id) {
+        const { data: counterRow } = await supabaseAdmin
+          .from('counters')
+          .select('name')
+          .eq('id', matched.counter_id)
+          .maybeSingle();
+        counterName = counterRow?.name || undefined;
+      }
 
       return {
         ticketNumber: matched.ticket_number,
         status: matched.status,
         position,
         estimatedWaitMinutes,
-        counterName: counterObj?.name,
+        counterName,
       };
     } catch (err) {
       logger.error('[IVR Ticket Lookup Error]:', err);

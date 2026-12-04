@@ -1,7 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { appointmentService } from '../services/appointmentService.js';
 import { getParam } from '../utils/params.js';
-import { ApiResponse } from '@smart-queue/shared';
 
 export class AppointmentController {
   async getAvailableSlots(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -41,6 +40,34 @@ export class AppointmentController {
       res.status(201).json({
         success: true,
         message: 'Appointment booked successfully',
+        data: appointment,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getById(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) return;
+      const appointment = await appointmentService.getAppointmentById(getParam(req.params.id), req.user);
+      res.json({ success: true, data: appointment });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async reschedule(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) return;
+      const appointment = await appointmentService.rescheduleAppointment(
+        getParam(req.params.id),
+        req.body,
+        req.user
+      );
+      res.json({
+        success: true,
+        message: 'Appointment rescheduled successfully',
         data: appointment,
       });
     } catch (error) {
@@ -89,6 +116,47 @@ export class AppointmentController {
         success: true,
         data: appointments,
       });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getBranchAppointments(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const branchId = getParam(req.params.branchId);
+      const date = typeof req.query.date === 'string' ? req.query.date : undefined;
+      const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+      const serviceId = typeof req.query.serviceId === 'string' ? req.query.serviceId : undefined;
+
+      const appointments = await appointmentService.getBranchAppointments(branchId, {
+        date,
+        status,
+        serviceId,
+      });
+      res.json({ success: true, data: appointments });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getConfig(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const config = await appointmentService.getAppointmentConfig(getParam(req.params.branchId));
+      res.json({ success: true, data: config });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async updateConfig(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) return;
+      const config = await appointmentService.updateAppointmentConfig(
+        getParam(req.params.branchId),
+        req.body,
+        req.user
+      );
+      res.json({ success: true, data: config });
     } catch (error) {
       next(error);
     }

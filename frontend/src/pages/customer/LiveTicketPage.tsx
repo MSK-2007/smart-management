@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../../lib/api.js';
-import { supabase } from '../../lib/supabase.js';
+import { useQueueRealtime } from '../../hooks/useQueueRealtime.js';
 import { Button } from '../../components/ui/Button.js';
 import { Card, CardContent } from '../../components/ui/Card.js';
 import { Badge } from '../../components/ui/Badge.js';
@@ -9,7 +9,6 @@ import { Modal } from '../../components/ui/Modal.js';
 import {
   Ticket,
   MapPin,
-  Clock,
   Bell,
   CheckCircle2,
   AlertTriangle,
@@ -17,6 +16,13 @@ import {
   XCircle,
   RefreshCw,
   Building2,
+  Layers,
+  Clock,
+  Users,
+  Wifi,
+  WifiOff,
+  PauseCircle,
+  UserX,
 } from 'lucide-react';
 import { QueueTicketStatus } from '@smart-queue/shared';
 
@@ -27,68 +33,59 @@ export function LiveTicketPage() {
   const [ticket, setTicket] = useState<any | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [showCancelModal, setShowCancelModal] = useState<boolean>(false);
   const [isCancelling, setIsCancelling] = useState<boolean>(false);
 
-  const fetchTicket = async () => {
+  const fetchTicket = useCallback(async () => {
     if (!id) return;
     try {
       const res = await api.get<any>(`/queue/tickets/${id}`);
       if (res.success && res.data) {
         setTicket(res.data);
+        setError(null);
       } else {
         setError(res.error || 'Ticket not found');
       }
     } catch (err: any) {
-      setError(err.message || 'Failed to fetch ticket');
+      setError(err?.message || 'Failed to fetch ticket');
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [id]);
 
   useEffect(() => {
     fetchTicket();
+  }, [fetchTicket]);
 
-    // Set up Realtime subscription for this specific ticket
-    const channel = supabase
-      .channel(`ticket_${id}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'queue_tickets',
-          filter: `id=eq.${id}`,
-        },
-        () => {
-          fetchTicket();
-        }
-      )
-      .subscribe();
+  // Subscribe to authorized Realtime updates on this customer's ticket
+  const { isConnected } = useQueueRealtime({
+    ticketId: id,
+    onUpdate: fetchTicket,
+  });
 
-    // Fallback polling interval (every 6 seconds)
+  // Fallback polling for automatic recovery if WebSocket drops
+  useEffect(() => {
+    if (!id) return;
     const interval = setInterval(fetchTicket, 6000);
-
-    return () => {
-      supabase.removeChannel(channel);
-      clearInterval(interval);
-    };
-  }, [id]);
+    return () => clearInterval(interval);
+  }, [id, fetchTicket]);
 
   const handleCancelTicket = async () => {
     if (!id) return;
     setIsCancelling(true);
+    setActionError(null);
     try {
       const res = await api.post(`/queue/tickets/${id}/cancel`, {
-        reason: 'Cancelled by customer from mobile live screen',
+        reason: 'Cancelled by customer from live tracking page',
       });
       if (res.success) {
         setShowCancelModal(false);
         localStorage.removeItem('sq_active_ticket_id');
-        fetchTicket();
+        await fetchTicket();
       }
     } catch (err: any) {
-      alert(err.message || 'Failed to cancel ticket');
+      setActionError(err?.message || 'Failed to cancel ticket');
     } finally {
       setIsCancelling(false);
     }
@@ -96,10 +93,10 @@ export function LiveTicketPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
+      <div className="min-h-screen bg-background flex items-center justify-center p-4">
         <div className="text-center space-y-3">
-          <RefreshCw className="w-8 h-8 text-blue-600 animate-spin mx-auto" />
-          <p className="text-sm font-medium text-slate-500">Connecting to Live Queue...</p>
+          <RefreshCw className="w-8 h-8 text-primary animate-spin mx-auto" />
+          <p className="text-sm font-medium text-muted-foreground">Connecting to Live Queue...</p>
         </div>
       </div>
     );
@@ -107,13 +104,13 @@ export function LiveTicketPage() {
 
   if (error || !ticket) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 py-12 px-4 flex items-center justify-center">
+      <div className="min-h-screen bg-background py-12 px-4 flex items-center justify-center">
         <Card className="max-w-md w-full text-center p-8">
           <AlertTriangle className="w-12 h-12 text-amber-500 mx-auto mb-3" />
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-2">Ticket Not Found</h3>
-          <p className="text-sm text-slate-500 mb-6">{error || 'Unable to locate this queue ticket'}</p>
-          <Button onClick={() => navigate('/customer')} className="w-full bg-blue-600">
-            Return to Dashboard
+          <h3 className="text-lg font-bold text-foreground mb-2">Unable to Load Ticket</h3>
+          <p className="text-sm text-muted-foreground mb-6">{error || 'Unable to locate this queue ticket'}</p>
+          <Button onClick={() => navigate('/customer')} className="w-full">
+            Return to Portal
           </Button>
         </Card>
       </div>
@@ -124,146 +121,245 @@ export function LiveTicketPage() {
   const isServing = ticket.status === QueueTicketStatus.SERVING;
   const isCompleted = ticket.status === QueueTicketStatus.COMPLETED;
   const isCancelled = ticket.status === QueueTicketStatus.CANCELLED;
+  const isNoShow = ticket.status === QueueTicketStatus.NO_SHOW;
+  const isOnHold = ticket.status === QueueTicketStatus.ON_HOLD;
   const isWaiting = ticket.status === QueueTicketStatus.WAITING;
 
+  const queuePosition = typeof ticket.queue_position === 'number' ? ticket.queue_position : 0;
+  const peopleAhead =
+    typeof ticket.people_ahead === 'number'
+      ? ticket.people_ahead
+      : isWaiting
+      ? Math.max(0, queuePosition - 1)
+      : 0;
+  const hasValidWaitEstimate =
+    typeof ticket.estimated_wait_minutes === 'number' && ticket.estimated_wait_minutes > 0;
+
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 py-8 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-md mx-auto space-y-6">
-        {/* Navigation */}
+    <div className="min-h-screen bg-background py-6 px-4 sm:px-6">
+      <div className="max-w-md mx-auto space-y-5">
+        {/* Top Bar */}
         <div className="flex items-center justify-between">
           <button
+            type="button"
             onClick={() => navigate('/customer')}
-            className="flex items-center text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900"
+            className="inline-flex items-center text-sm font-medium text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="w-4 h-4 mr-1" />
             Customer Portal
           </button>
-          <Button variant="ghost" size="sm" onClick={fetchTicket}>
-            <RefreshCw className="w-4 h-4" />
-          </Button>
+          <div className="flex items-center gap-2">
+            <Badge variant={isConnected ? 'success' : 'warning'} className="gap-1 text-[11px]">
+              {isConnected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+              {isConnected ? 'Live' : 'Reconnecting'}
+            </Badge>
+            <Button variant="ghost" size="sm" onClick={fetchTicket} aria-label="Refresh ticket">
+              <RefreshCw className="w-4 h-4" />
+            </Button>
+          </div>
         </div>
 
-        {/* CALL ALERT (When customer is actively called) */}
+        {actionError && (
+          <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{actionError}</span>
+          </div>
+        )}
+
+        {/* CALL ALERT */}
         {isCalled && (
-          <div className="p-5 rounded-2xl bg-amber-500 text-white shadow-xl shadow-amber-500/20 animate-pulse text-center space-y-2">
+          <div className="p-4 rounded-lg border border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-100 text-center space-y-1.5">
             <div className="flex items-center justify-center gap-2">
-              <Bell className="w-6 h-6 animate-bounce" />
-              <h3 className="text-xl font-extrabold uppercase tracking-wide">It's Your Turn!</h3>
+              <Bell className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+              <h3 className="text-base font-semibold uppercase tracking-wide">It&apos;s Your Turn</h3>
             </div>
-            <p className="text-sm font-medium text-amber-100">
-              Please proceed immediately to{' '}
-              <strong className="underline text-white font-bold text-base">
+            <p className="text-xs sm:text-sm">
+              Please proceed to{' '}
+              <strong className="underline font-semibold">
                 {ticket.counters?.name || 'Assigned Counter'}
+                {ticket.counters?.number ? ` (#${ticket.counters.number})` : ''}
               </strong>
             </p>
           </div>
         )}
 
         {/* MAIN TICKET CARD */}
-        <Card className="border-2 shadow-2xl overflow-hidden rounded-3xl">
-          {/* Top Header */}
-          <div className="bg-gradient-to-r from-blue-600 to-indigo-700 p-6 text-white text-center">
-            <span className="text-xs uppercase tracking-widest font-semibold text-blue-200">
+        <Card className="border-border shadow-sm overflow-hidden rounded-lg">
+          <div className="bg-slate-900 dark:bg-slate-950 border-b border-border p-6 text-white text-center">
+            <span className="text-[11px] uppercase tracking-widest font-semibold text-blue-300">
               Your Queue Token
             </span>
-            <h1 className="text-5xl font-black tracking-tight my-2">{ticket.ticket_number}</h1>
-            <p className="text-sm text-blue-100 font-medium">
-              {ticket.services?.name || 'General Service'}
+            <h1 className="text-5xl font-bold font-mono-token tracking-tight my-2">
+              {ticket.ticket_number}
+            </h1>
+            <p className="text-xs sm:text-sm font-medium text-slate-300">
+              {ticket.services?.name || 'Service'}
             </p>
           </div>
 
-          <CardContent className="p-6 space-y-6">
-            {/* Status Pill */}
+          <CardContent className="p-5 space-y-5">
+            {/* Status Badge */}
             <div className="flex justify-center">
               <Badge
                 variant={
-                  isCalled ? 'warning' : isServing ? 'primary' : isCompleted ? 'success' : isCancelled ? 'danger' : 'default'
+                  isCalled || isOnHold
+                    ? 'warning'
+                    : isServing || isCompleted
+                    ? 'success'
+                    : isCancelled || isNoShow
+                    ? 'danger'
+                    : 'default'
                 }
-                className="text-sm px-4 py-1.5 uppercase font-bold tracking-wider"
+                className="text-xs px-4 py-1 uppercase font-bold tracking-wider"
               >
                 {ticket.status}
               </Badge>
             </div>
 
-            {/* Waiting Metrics Grid */}
+            {/* Waiting Metrics */}
             {isWaiting && (
-              <div className="grid grid-cols-2 gap-4 text-center">
-                <div className="p-4 rounded-2xl bg-blue-50 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900">
-                  <span className="text-xs text-slate-500 uppercase font-semibold">Your Position</span>
-                  <div className="text-3xl font-black text-blue-600 dark:text-blue-400 mt-1">
-                    #{ticket.queue_position || 1}
+              <div className={`grid ${hasValidWaitEstimate ? 'grid-cols-3' : 'grid-cols-2'} gap-2.5 text-center`}>
+                <div className="p-3 rounded-md bg-primary/5 border border-primary/20">
+                  <span className="text-[11px] text-muted-foreground uppercase font-semibold block">
+                    Position
+                  </span>
+                  <div className="text-2xl font-bold text-primary mt-0.5 tabular-nums">
+                    #{queuePosition || 1}
                   </div>
-                  <span className="text-xs text-slate-400">in waiting line</span>
                 </div>
 
-                <div className="p-4 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900">
-                  <span className="text-xs text-slate-500 uppercase font-semibold">Est. Wait</span>
-                  <div className="text-3xl font-black text-indigo-600 dark:text-indigo-400 mt-1">
-                    ~{ticket.estimated_wait_minutes || 10}m
+                <div className="p-3 rounded-md bg-muted/50 border border-border">
+                  <span className="text-[11px] text-muted-foreground uppercase font-semibold flex items-center justify-center gap-1">
+                    <Users className="w-3 h-3" /> Ahead
+                  </span>
+                  <div className="text-2xl font-bold text-foreground mt-0.5 tabular-nums">
+                    {peopleAhead}
                   </div>
-                  <span className="text-xs text-slate-400">approximate</span>
                 </div>
+
+                {hasValidWaitEstimate && (
+                  <div className="p-3 rounded-md bg-muted/50 border border-border">
+                    <span className="text-[11px] text-muted-foreground uppercase font-semibold flex items-center justify-center gap-1">
+                      <Clock className="w-3 h-3" /> Est. Wait
+                    </span>
+                    <div className="text-2xl font-bold text-foreground mt-0.5 tabular-nums">
+                      ~{ticket.estimated_wait_minutes}m
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Currently Serving Counter Info */}
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5 text-sm">
-              <div className="flex justify-between items-center">
-                <span className="text-slate-500 flex items-center gap-1.5">
-                  <Building2 className="w-4 h-4 text-slate-400" />
-                  Branch
-                </span>
-                <span className="font-semibold text-slate-900 dark:text-white">
-                  {ticket.branches?.name || 'Central Branch'}
-                </span>
-              </div>
+            {/* Organization, Branch, Department, Service & Counter Details */}
+            <div className="p-4 rounded-md bg-muted/30 border border-border space-y-2.5 text-xs sm:text-sm">
+              {ticket.organizations?.name && (
+                <div className="flex justify-between items-center gap-3">
+                  <span className="text-muted-foreground flex items-center gap-1.5">
+                    <Building2 className="w-4 h-4 shrink-0" />
+                    Organization
+                  </span>
+                  <span className="font-semibold text-foreground text-right">
+                    {ticket.organizations.name}
+                  </span>
+                </div>
+              )}
+
+              {ticket.branches?.name && (
+                <div className="flex justify-between items-center gap-3">
+                  <span className="text-muted-foreground flex items-center gap-1.5">
+                    <MapPin className="w-4 h-4 shrink-0" />
+                    Branch
+                  </span>
+                  <span className="font-semibold text-foreground text-right">
+                    {ticket.branches.name}
+                    {ticket.branches.city ? ` (${ticket.branches.city})` : ''}
+                  </span>
+                </div>
+              )}
+
+              {ticket.departments?.name && (
+                <div className="flex justify-between items-center gap-3">
+                  <span className="text-muted-foreground flex items-center gap-1.5">
+                    <Layers className="w-4 h-4 shrink-0" />
+                    Department
+                  </span>
+                  <span className="font-medium text-foreground text-right">
+                    {ticket.departments.name}
+                  </span>
+                </div>
+              )}
+
+              {ticket.services?.name && (
+                <div className="flex justify-between items-center gap-3">
+                  <span className="text-muted-foreground flex items-center gap-1.5">
+                    <Ticket className="w-4 h-4 shrink-0" />
+                    Service
+                  </span>
+                  <span className="font-medium text-foreground text-right">
+                    {ticket.services.name}
+                  </span>
+                </div>
+              )}
 
               {ticket.currently_serving && (
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-500 flex items-center gap-1.5">
-                    <Ticket className="w-4 h-4 text-blue-500" />
-                    Now Serving
-                  </span>
-                  <span className="font-bold text-blue-600 bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 rounded">
+                <div className="flex justify-between items-center gap-3 pt-1 border-t border-border">
+                  <span className="text-muted-foreground">Now Serving</span>
+                  <span className="font-mono font-bold text-primary">
                     {ticket.currently_serving}
                   </span>
                 </div>
               )}
 
               {ticket.counters && (
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-500 flex items-center gap-1.5">
-                    <MapPin className="w-4 h-4 text-emerald-500" />
-                    Assigned Counter
-                  </span>
-                  <span className="font-bold text-emerald-600">
-                    {ticket.counters.name} ({ticket.counters.number})
+                <div className="flex justify-between items-center gap-3">
+                  <span className="text-muted-foreground">Assigned Counter</span>
+                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                    {ticket.counters.name} (#{ticket.counters.number})
                   </span>
                 </div>
               )}
             </div>
 
-            {/* Completed Note */}
+            {/* Terminal / Hold Status Messages */}
+            {isServing && (
+              <div className="text-center p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-medium">
+                Your service is currently in progress at {ticket.counters?.name || 'the counter'}.
+              </div>
+            )}
+
+            {isOnHold && (
+              <div className="text-center p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-medium space-y-1">
+                <PauseCircle className="w-7 h-7 mx-auto text-amber-500" />
+                <div>Your ticket is temporarily on hold. Staff will resume your turn shortly.</div>
+              </div>
+            )}
+
             {isCompleted && (
-              <div className="text-center p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-sm font-medium">
-                <CheckCircle2 className="w-8 h-8 mx-auto mb-2 text-emerald-500" />
-                Service completed. Thank you for your visit!
+              <div className="text-center p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-sm font-medium space-y-1.5">
+                <CheckCircle2 className="w-7 h-7 mx-auto text-emerald-500" />
+                <div>Service completed. Thank you for your visit!</div>
               </div>
             )}
 
-            {/* Cancelled Note */}
             {isCancelled && (
-              <div className="text-center p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 text-sm font-medium">
-                <XCircle className="w-8 h-8 mx-auto mb-2 text-red-500" />
-                This ticket has been cancelled.
+              <div className="text-center p-4 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-sm font-medium space-y-1.5">
+                <XCircle className="w-7 h-7 mx-auto" />
+                <div>This ticket has been cancelled.</div>
               </div>
             )}
 
-            {/* Actions */}
+            {isNoShow && (
+              <div className="text-center p-4 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-xs font-medium space-y-1.5">
+                <UserX className="w-7 h-7 mx-auto" />
+                <div>Marked as No-Show. Please speak with the reception desk or request a new token.</div>
+              </div>
+            )}
+
+            {/* Self-service Cancel Action */}
             {isWaiting && (
               <Button
                 variant="outline"
-                className="w-full text-red-600 border-red-200 hover:bg-red-50 dark:border-red-900 dark:hover:bg-red-950/40"
+                className="w-full text-destructive border-destructive/30 hover:bg-destructive/10"
                 onClick={() => setShowCancelModal(true)}
               >
                 Cancel Ticket
@@ -271,12 +367,6 @@ export function LiveTicketPage() {
             )}
           </CardContent>
         </Card>
-
-        {/* Live sync pulse status */}
-        <div className="flex items-center justify-center gap-2 text-xs text-slate-400">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-          <span>Live Realtime Synchronization Active</span>
-        </div>
       </div>
 
       {/* CANCEL CONFIRMATION MODAL */}
@@ -286,7 +376,7 @@ export function LiveTicketPage() {
         title="Cancel Queue Ticket?"
       >
         <div className="space-y-4">
-          <p className="text-sm text-slate-600 dark:text-slate-400">
+          <p className="text-sm text-muted-foreground">
             Are you sure you want to cancel ticket <strong>{ticket.ticket_number}</strong>? You will lose your current position in queue.
           </p>
           <div className="flex justify-end gap-3">
@@ -294,7 +384,7 @@ export function LiveTicketPage() {
               Keep My Ticket
             </Button>
             <Button
-              className="bg-red-600 hover:bg-red-700 text-white font-semibold"
+              variant="danger"
               isLoading={isCancelling}
               onClick={handleCancelTicket}
             >

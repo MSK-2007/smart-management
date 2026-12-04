@@ -4,6 +4,19 @@ import { getParam } from '../utils/params.js';
 import { ApiResponse, UserRole } from '@smart-queue/shared';
 
 export class QueueController {
+  async getMyTickets(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({ success: false, error: 'Authentication required' });
+        return;
+      }
+      const tickets = await queueEngine.getCustomerTickets(req.user.id);
+      res.json({ success: true, data: tickets });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async generateToken(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const ticket = await queueEngine.generateToken(

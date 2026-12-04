@@ -19,7 +19,14 @@ export const registerSchema = z.object({
   firstName: z.string().min(1, 'First name is required').max(100),
   lastName: z.string().min(1, 'Last name is required').max(100),
   phone: z.string().optional().nullable(),
-  organizationName: z.string().optional(), // For org creation on signup
+  organizationName: z.string().min(2, 'Organization name must be at least 2 characters').max(200).optional(),
+  organizationType: z.enum(['HOSPITAL', 'CLINIC', 'BANK', 'GOVERNMENT', 'RETAIL', 'OTHER']).optional(),
+  website: z.string().url('Please enter a valid website URL').optional().nullable().or(z.literal('')),
+  branchName: z.string().min(2).max(150).optional(),
+  branchAddress: z.string().min(1).max(200).optional(),
+  branchCity: z.string().min(1).max(100).optional(),
+  branchState: z.string().min(1).max(100).optional(),
+  branchPostalCode: z.string().min(1).max(20).optional(),
   role: z.nativeEnum(UserRole).default(UserRole.CUSTOMER),
 });
 
@@ -61,6 +68,8 @@ export const createOrganizationSchema = z.object({
     .min(2)
     .max(20)
     .regex(/^[A-Z0-9]+$/, 'Code must be uppercase alphanumeric'),
+  organizationType: z.enum(['HOSPITAL', 'CLINIC', 'BANK', 'GOVERNMENT', 'RETAIL', 'OTHER']).optional(),
+  contactPhone: z.string().max(40).optional().nullable(),
   website: z.string().url().optional().nullable(),
   logoUrl: z.string().url().optional().nullable(),
 });
@@ -125,7 +134,12 @@ export const createBranchSchema = z.object({
   settings: branchSettingsSchema.optional(),
 });
 
-export const updateBranchSchema = createBranchSchema.partial().omit({ organizationId: true });
+export const updateBranchSchema = createBranchSchema
+  .partial()
+  .omit({ organizationId: true })
+  .extend({
+    isActive: z.boolean().optional(),
+  });
 
 // Department schemas
 export const createDepartmentSchema = z.object({
@@ -136,10 +150,15 @@ export const createDepartmentSchema = z.object({
   description: z.string().max(500).optional().nullable(),
 });
 
-export const updateDepartmentSchema = createDepartmentSchema.partial().omit({
-  organizationId: true,
-  branchId: true,
-});
+export const updateDepartmentSchema = createDepartmentSchema
+  .partial()
+  .omit({
+    organizationId: true,
+    branchId: true,
+  })
+  .extend({
+    isActive: z.boolean().optional(),
+  });
 
 // Counter schemas
 export const createCounterSchema = z.object({
@@ -152,10 +171,15 @@ export const createCounterSchema = z.object({
   serviceIds: z.array(z.string().uuid()).optional(),
 });
 
-export const updateCounterSchema = createCounterSchema.partial().omit({
-  organizationId: true,
-  branchId: true,
-});
+export const updateCounterSchema = createCounterSchema
+  .partial()
+  .omit({
+    organizationId: true,
+    branchId: true,
+  })
+  .extend({
+    isActive: z.boolean().optional(),
+  });
 
 export const updateCounterStatusSchema = z.object({
   status: z.nativeEnum(CounterStatus),
@@ -180,10 +204,12 @@ export const updateStaffSchema = z.object({
   firstName: z.string().min(1).max(100).optional(),
   lastName: z.string().min(1).max(100).optional(),
   phone: z.string().optional().nullable(),
+  branchId: z.string().uuid().optional(),
   departmentId: z.string().uuid().optional().nullable(),
   employeeId: z.string().min(1).max(50).optional(),
   role: z.enum([UserRole.ADMIN, UserRole.BRANCH_MANAGER, UserRole.STAFF]).optional(),
   status: z.nativeEnum(StaffStatus).optional(),
+  isActive: z.boolean().optional(),
   skills: z.array(z.string()).optional(),
 });
 
@@ -205,10 +231,14 @@ export const createServiceSchema = z.object({
   maxDailyTickets: z.number().int().min(0).default(0), // 0 = unlimited
 });
 
-export const updateServiceSchema = createServiceSchema.partial().omit({
-  organizationId: true,
-  departmentId: true,
-});
+export const updateServiceSchema = createServiceSchema
+  .partial()
+  .omit({
+    organizationId: true,
+  })
+  .extend({
+    isActive: z.boolean().optional(),
+  });
 
 // System Settings schema
 export const updateSystemSettingSchema = z.object({
@@ -278,6 +308,20 @@ export const checkInAppointmentSchema = z.object({
 
 export const cancelAppointmentSchema = z.object({
   reason: z.string().max(250).optional().nullable(),
+});
+
+export const rescheduleAppointmentSchema = z.object({
+  appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
+  startTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Time must be HH:MM'),
+  reason: z.string().max(250).optional().nullable(),
+});
+
+export const appointmentConfigSchema = z.object({
+  allowAppointments: z.boolean().optional(),
+  timezone: z.string().min(2).max(100).optional(),
+  maxCapacity: z.number().int().min(1).max(10000).optional(),
+  defaultSlotCapacity: z.number().int().min(1).max(100).optional(),
+  operatingHours: z.array(operatingHourDaySchema).optional(),
 });
 
 export const queueFilterSchema = z.object({

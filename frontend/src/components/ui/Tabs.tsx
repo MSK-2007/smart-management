@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { cn } from '../../lib/utils.js';
 
 export interface TabItem {
@@ -16,26 +16,35 @@ interface TabsProps {
 
 export function Tabs({ tabs, activeTab, onChange, className }: TabsProps) {
   return (
-    <div className={cn('flex space-x-1 rounded-xl bg-muted p-1 border border-border select-none', className)}>
+    <div
+      className={cn(
+        'inline-flex flex-wrap items-center gap-1 rounded-md bg-muted p-1 border border-border select-none',
+        className
+      )}
+      role="tablist"
+    >
       {tabs.map((tab) => {
         const isActive = activeTab === tab.id;
         return (
           <button
             key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
             onClick={() => onChange(tab.id)}
             className={cn(
-              'flex items-center space-x-2 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium transition-all',
+              'inline-flex items-center gap-2 rounded px-3 py-1.5 text-xs font-medium transition-colors',
               isActive
-                ? 'bg-card text-foreground shadow-sm'
-                : 'text-muted-foreground hover:bg-card/50 hover:text-foreground'
+                ? 'bg-card text-foreground shadow-xs border border-border/60'
+                : 'text-muted-foreground hover:text-foreground'
             )}
           >
             <span>{tab.label}</span>
             {tab.count !== undefined && (
               <span
                 className={cn(
-                  'rounded-full px-1.5 py-0.2 text-[10px] font-semibold',
-                  isActive ? 'bg-primary/10 text-primary' : 'bg-muted-foreground/20 text-muted-foreground'
+                  'rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums',
+                  isActive ? 'bg-primary/10 text-primary' : 'bg-muted-foreground/15 text-muted-foreground'
                 )}
               >
                 {tab.count}

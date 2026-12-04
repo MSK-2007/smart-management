@@ -9,8 +9,9 @@ import { getParam } from '../utils/params.js';
 
 const router = Router();
 
-// Public/Customer catalog of active branches (supports ?organizationId=...)
+// Public/Customer catalog of active branches (supports ?organizationId=..., ?search=..., ?location=...)
 router.get('/', (req, res, next) => branchController.listPublic(req, res, next));
+router.get('/public/:id', (req, res, next) => branchController.getPublicById(req, res, next));
 
 router.use(authenticate);
 

@@ -6,6 +6,8 @@ import {
   Search,
   RefreshCw,
   AlertCircle,
+  Pencil,
+  Power,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card.js';
 import { Button } from '../../components/ui/Button.js';
@@ -13,11 +15,24 @@ import { Badge } from '../../components/ui/Badge.js';
 import { Modal } from '../../components/ui/Modal.js';
 import { Input } from '../../components/ui/Input.js';
 import { Select } from '../../components/ui/Select.js';
-import { UserRole, Staff, Counter } from '@smart-queue/shared';
+import { UserRole, StaffStatus, Staff, Counter, Department } from '@smart-queue/shared';
 import { api } from '../../lib/api.js';
+import { useAuth } from '../../context/AuthContext.js';
 import { useOrgBranchScope } from '../../hooks/useOrgBranchScope.js';
 
+type StaffRow = Staff & {
+  profiles?: any;
+  branches?: { id: string; name: string; code: string } | null;
+  departments?: { id: string; name: string } | null;
+  staff_assignments?: Array<{
+    id: string;
+    is_active: boolean;
+    counters?: { id: string; name: string; number: string } | null;
+  }>;
+};
+
 export function StaffManagementPage() {
+  const { user } = useAuth();
   const {
     organizations,
     selectedOrgId,
@@ -31,18 +46,39 @@ export function StaffManagementPage() {
   } = useOrgBranchScope();
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [staffList, setStaffList] = useState<Staff[]>([]);
-  const [branchCounters, setBranchCounters] = useState<Counter[]>([]);
+  const [roleFilter, setRoleFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [branchFilter, setBranchFilter] = useState<string>('ALL');
+
+  const [staffList, setStaffList] = useState<StaffRow[]>([]);
+  const [modalDepartments, setModalDepartments] = useState<Department[]>([]);
+  const [assignCounters, setAssignCounters] = useState<Counter[]>([]);
+
   const [isLoading, setIsLoading] = useState(false);
+  const [isMutating, setIsMutating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
+  const [editingStaff, setEditingStaff] = useState<StaffRow | null>(null);
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
-  const [selectedStaff, setSelectedStaff] = useState<Staff | null>(null);
+  const [selectedStaff, setSelectedStaff] = useState<StaffRow | null>(null);
   const [selectedCounterId, setSelectedCounterId] = useState('');
 
   const orgId = selectedOrgId;
   const branchId = selectedBranchId;
+  const isBranchManager = user?.role === UserRole.BRANCH_MANAGER;
+
+  const [formData, setFormData] = useState({
+    firstName: '',
+    lastName: '',
+    email: '',
+    phone: '',
+    password: '',
+    employeeId: '',
+    role: UserRole.STAFF as UserRole,
+    branchId: '',
+    departmentId: '',
+  });
 
   const fetchStaff = useCallback(async () => {
     if (!orgId) {
@@ -52,7 +88,7 @@ export function StaffManagementPage() {
     setIsLoading(true);
     setError(null);
     try {
-      const response = await api.get<Staff[]>(`/staff/organization/${orgId}`);
+      const response = await api.get<StaffRow[]>(`/staff/organization/${orgId}`);
       if (response.success && response.data) {
         setStaffList(response.data);
       }
@@ -64,63 +100,132 @@ export function StaffManagementPage() {
   }, [orgId]);
 
   useEffect(() => {
-    if (!branchId) {
-      setBranchCounters([]);
-      return;
-    }
-    api.get<Counter[]>(`/counters/branch/${branchId}`).then((res) => {
-      if (res.success && res.data) setBranchCounters(res.data);
-    }).catch(() => setBranchCounters([]));
-  }, [branchId]);
-
-  useEffect(() => {
     fetchStaff();
   }, [fetchStaff]);
 
-  const [formData, setFormData] = useState({
-    firstName: '',
-    lastName: '',
-    email: '',
-    password: '',
-    employeeId: '',
-    role: UserRole.STAFF,
-  });
+  useEffect(() => {
+    if (!formData.branchId) {
+      setModalDepartments([]);
+      return;
+    }
+    api
+      .get<Department[]>(`/departments/branch/${formData.branchId}?includeInactive=true`)
+      .then((res) => {
+        if (res.success && res.data) setModalDepartments(res.data);
+      })
+      .catch(() => setModalDepartments([]));
+  }, [formData.branchId]);
 
-  const handleAddStaff = async (e: React.FormEvent) => {
+  const openAddStaffModal = () => {
+    setEditingStaff(null);
+    setFormData({
+      firstName: '',
+      lastName: '',
+      email: '',
+      phone: '',
+      password: '',
+      employeeId: '',
+      role: UserRole.STAFF,
+      branchId: branchId || branches[0]?.id || '',
+      departmentId: '',
+    });
+    setIsStaffModalOpen(true);
+  };
+
+  const openEditStaffModal = (staff: StaffRow) => {
+    const prof = staff.profiles || staff.profile;
+    setEditingStaff(staff);
+    setFormData({
+      firstName: prof?.first_name || '',
+      lastName: prof?.last_name || '',
+      phone: prof?.phone || '',
+      email: prof?.email || '',
+      password: '',
+      employeeId: staff.employee_id,
+      role: staff.role,
+      branchId: staff.branch_id,
+      departmentId: staff.department_id || '',
+    });
+    setIsStaffModalOpen(true);
+  };
+
+  const openAssignCounterModal = async (staff: StaffRow) => {
+    setSelectedStaff(staff);
+    const activeAssignment = staff.staff_assignments?.find((a) => a.is_active);
+    setSelectedCounterId(activeAssignment?.counters?.id || '');
+    setIsAssignModalOpen(true);
+    try {
+      const res = await api.get<Counter[]>(`/counters/branch/${staff.branch_id}`);
+      if (res.success && res.data) {
+        setAssignCounters(res.data.filter((c) => c.is_active));
+      } else {
+        setAssignCounters([]);
+      }
+    } catch {
+      setAssignCounters([]);
+    }
+  };
+
+  const handleSaveStaff = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIsMutating(true);
     setError(null);
     try {
-      const response = await api.post<Staff>('/staff', {
-        organizationId: orgId,
-        branchId,
-        firstName: formData.firstName,
-        lastName: formData.lastName,
-        email: formData.email,
-        password: formData.password || 'TemporaryStaffPass123!',
-        employeeId: formData.employeeId,
-        role: formData.role,
-      });
-
-      if (response.success && response.data) {
-        setStaffList((prev) => [...prev, response.data!]);
-        setIsAddModalOpen(false);
-        setFormData({
-          firstName: '',
-          lastName: '',
-          email: '',
-          password: '',
-          employeeId: '',
-          role: UserRole.STAFF,
+      if (editingStaff) {
+        await api.patch(`/staff/${editingStaff.id}`, {
+          firstName: formData.firstName.trim(),
+          lastName: formData.lastName.trim(),
+          phone: formData.phone.trim() || null,
+          employeeId: formData.employeeId.trim(),
+          role: formData.role,
+          branchId: formData.branchId,
+          departmentId: formData.departmentId || null,
+        });
+      } else {
+        await api.post<StaffRow>('/staff', {
+          organizationId: orgId,
+          branchId: formData.branchId || branchId,
+          departmentId: formData.departmentId || null,
+          firstName: formData.firstName.trim(),
+          lastName: formData.lastName.trim(),
+          email: formData.email.trim(),
+          phone: formData.phone.trim() || null,
+          password: formData.password,
+          employeeId: formData.employeeId.trim(),
+          role: formData.role,
         });
       }
+      setIsStaffModalOpen(false);
+      await fetchStaff();
     } catch (err: any) {
-      setError(err?.message || 'Failed to add staff member');
+      setError(err?.message || 'Failed to save staff member');
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleToggleActive = async (staff: StaffRow) => {
+    const prof = staff.profiles || staff.profile;
+    const currentlyActive = (prof?.is_active ?? true) && staff.status === StaffStatus.ACTIVE;
+    setIsMutating(true);
+    setError(null);
+    try {
+      await api.patch(`/staff/${staff.id}`, {
+        isActive: !currentlyActive,
+        status: !currentlyActive ? StaffStatus.ACTIVE : StaffStatus.INACTIVE,
+      });
+      await fetchStaff();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to update staff status');
+    } finally {
+      setIsMutating(false);
     }
   };
 
   const handleAssignCounter = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStaff || !selectedCounterId) return;
+    setIsMutating(true);
     setError(null);
     try {
       await api.post('/staff/assign-counter', {
@@ -128,18 +233,31 @@ export function StaffManagementPage() {
         counterId: selectedCounterId,
       });
       setIsAssignModalOpen(false);
-      fetchStaff();
+      await fetchStaff();
     } catch (err: any) {
       setError(err?.message || 'Failed to assign counter');
+    } finally {
+      setIsMutating(false);
     }
   };
 
   const filteredStaff = staffList.filter((s) => {
-    const fullName = `${s.profile?.first_name || ''} ${s.profile?.last_name || ''}`.toLowerCase();
-    const email = (s.profile?.email || '').toLowerCase();
+    const prof = s.profiles || s.profile;
+    const fullName = `${prof?.first_name || ''} ${prof?.last_name || ''}`.toLowerCase();
+    const email = (prof?.email || '').toLowerCase();
     const empId = s.employee_id.toLowerCase();
-    const q = searchTerm.toLowerCase();
-    return fullName.includes(q) || email.includes(q) || empId.includes(q);
+    const q = searchTerm.trim().toLowerCase();
+
+    const matchesSearch = !q || fullName.includes(q) || email.includes(q) || empId.includes(q);
+    const matchesRole = roleFilter === 'ALL' || s.role === roleFilter;
+    const isActive = (prof?.is_active ?? true) && s.status === StaffStatus.ACTIVE;
+    const matchesStatus =
+      statusFilter === 'ALL' ||
+      (statusFilter === 'ACTIVE' && isActive) ||
+      (statusFilter === 'INACTIVE' && !isActive);
+    const matchesBranch = branchFilter === 'ALL' || s.branch_id === branchFilter;
+
+    return matchesSearch && matchesRole && matchesStatus && matchesBranch;
   });
 
   const getRoleBadge = (role: UserRole) => {
@@ -156,6 +274,14 @@ export function StaffManagementPage() {
         return <Badge variant="outline">{role}</Badge>;
     }
   };
+
+  const roleOptions = isBranchManager
+    ? [{ value: UserRole.STAFF, label: 'Staff' }]
+    : [
+        { value: UserRole.STAFF, label: 'Staff' },
+        { value: UserRole.BRANCH_MANAGER, label: 'Branch Manager' },
+        { value: UserRole.ADMIN, label: 'Admin' },
+      ];
 
   return (
     <div className="space-y-6">
@@ -189,11 +315,11 @@ export function StaffManagementPage() {
               />
             </div>
           )}
-          <Button variant="outline" size="sm" onClick={fetchStaff} disabled={isLoading || isLoadingScope}>
+          <Button variant="outline" size="sm" onClick={fetchStaff} disabled={isLoading || isLoadingScope || isMutating}>
             <RefreshCw className={`h-4 w-4 mr-1 ${isLoading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
-          <Button size="sm" onClick={() => setIsAddModalOpen(true)} disabled={!orgId || !branchId}>
+          <Button size="sm" onClick={openAddStaffModal} disabled={!orgId || branches.length === 0 || isMutating}>
             <Plus className="mr-1.5 h-4 w-4" />
             Add Staff Member
           </Button>
@@ -214,21 +340,44 @@ export function StaffManagementPage() {
         </div>
       )}
 
-      {/* Search & Stats Bar */}
-      <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
-        <div className="relative w-full sm:w-80">
+      {/* Search & Filters */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-center">
+        <div className="relative lg:col-span-2">
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
-            placeholder="Search by name, email, or ID..."
+            placeholder="Search by name, email, or employee ID..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="pl-9"
           />
         </div>
-
-        <div className="flex items-center space-x-2 text-xs text-muted-foreground font-medium">
-          <span>Total Staff: <strong className="text-foreground">{staffList.length}</strong></span>
-        </div>
+        <Select
+          value={roleFilter}
+          onChange={(e) => setRoleFilter(e.target.value)}
+          options={[
+            { label: 'All Roles', value: 'ALL' },
+            { label: 'Staff', value: UserRole.STAFF },
+            { label: 'Branch Manager', value: UserRole.BRANCH_MANAGER },
+            { label: 'Admin', value: UserRole.ADMIN },
+          ]}
+        />
+        <Select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          options={[
+            { label: 'All Statuses', value: 'ALL' },
+            { label: 'Active', value: 'ACTIVE' },
+            { label: 'Inactive', value: 'INACTIVE' },
+          ]}
+        />
+        <Select
+          value={branchFilter}
+          onChange={(e) => setBranchFilter(e.target.value)}
+          options={[
+            { label: 'All Branches', value: 'ALL' },
+            ...branches.map((b) => ({ label: b.name, value: b.id })),
+          ]}
+        />
       </div>
 
       {/* Staff Table */}
@@ -242,9 +391,13 @@ export function StaffManagementPage() {
           <Users className="h-10 w-10 mx-auto mb-2 text-muted-foreground/50" />
           <h3 className="font-semibold text-foreground">No staff members found</h3>
           <p className="text-xs mt-1">Add staff members to your branch to assign them to service counters.</p>
-          <Button className="mt-4" size="sm" onClick={() => setIsAddModalOpen(true)}>
+          <Button className="mt-4" size="sm" onClick={openAddStaffModal} disabled={!orgId || branches.length === 0}>
             Add Staff
           </Button>
+        </Card>
+      ) : filteredStaff.length === 0 ? (
+        <Card className="p-6 text-center text-xs text-muted-foreground">
+          No staff members match your search or filters.
         </Card>
       ) : (
         <Card>
@@ -252,66 +405,114 @@ export function StaffManagementPage() {
             <table className="w-full text-left text-sm">
               <thead className="bg-muted/50 text-xs uppercase font-semibold text-muted-foreground border-b border-border">
                 <tr>
-                  <th className="px-6 py-3.5">Employee</th>
-                  <th className="px-6 py-3.5">Emp ID</th>
-                  <th className="px-6 py-3.5">Role</th>
-                  <th className="px-6 py-3.5">Status</th>
-                  <th className="px-6 py-3.5 text-right">Actions</th>
+                  <th className="px-5 py-3.5">Employee</th>
+                  <th className="px-5 py-3.5">Emp ID</th>
+                  <th className="px-5 py-3.5">Branch / Dept</th>
+                  <th className="px-5 py-3.5">Counter</th>
+                  <th className="px-5 py-3.5">Role</th>
+                  <th className="px-5 py-3.5">Status</th>
+                  <th className="px-5 py-3.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {filteredStaff.map((staff) => (
-                  <tr key={staff.id} className="hover:bg-muted/40 transition-colors">
-                    <td className="px-6 py-4">
-                      <div className="flex items-center space-x-3">
-                        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary font-bold text-xs border border-primary/20">
-                          {staff.profile?.first_name?.charAt(0) || 'S'}
-                        </div>
-                        <div>
-                          <div className="font-semibold text-foreground">
-                            {staff.profile ? `${staff.profile.first_name} ${staff.profile.last_name}` : 'Staff Member'}
+                {filteredStaff.map((staff) => {
+                  const prof = staff.profiles || staff.profile;
+                  const isActive = (prof?.is_active ?? true) && staff.status === StaffStatus.ACTIVE;
+                  const activeAssignment = staff.staff_assignments?.find((a) => a.is_active);
+                  return (
+                    <tr key={staff.id} className="hover:bg-muted/40 transition-colors">
+                      <td className="px-5 py-4">
+                        <div className="flex items-center space-x-3">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary font-bold text-xs border border-primary/20">
+                            {prof?.first_name?.charAt(0) || 'S'}
                           </div>
-                          <div className="text-xs text-muted-foreground">{staff.profile?.email || 'No email'}</div>
+                          <div>
+                            <div className="font-semibold text-foreground">
+                              {prof ? `${prof.first_name} ${prof.last_name}` : 'Staff Member'}
+                            </div>
+                            <div className="text-xs text-muted-foreground">{prof?.email || 'No email'}</div>
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 font-mono text-xs font-medium text-foreground">
-                      {staff.employee_id}
-                    </td>
-                    <td className="px-6 py-4">{getRoleBadge(staff.role)}</td>
-                    <td className="px-6 py-4 text-xs font-medium text-emerald-600">
-                      {staff.status}
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="text-xs h-8"
-                        onClick={() => {
-                          setSelectedStaff(staff);
-                          setIsAssignModalOpen(true);
-                        }}
-                      >
-                        <MonitorCheck className="mr-1 h-3.5 w-3.5 text-primary" />
-                        Assign Desk
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="px-5 py-4 font-mono text-xs font-medium text-foreground">
+                        {staff.employee_id}
+                      </td>
+                      <td className="px-5 py-4 text-xs">
+                        <div className="font-medium text-foreground">{staff.branches?.name || 'Branch'}</div>
+                        {staff.departments?.name && (
+                          <div className="text-muted-foreground">{staff.departments.name}</div>
+                        )}
+                      </td>
+                      <td className="px-5 py-4 text-xs">
+                        {activeAssignment?.counters ? (
+                          <Badge variant="outline" className="font-mono text-[11px]">
+                            #{activeAssignment.counters.number} {activeAssignment.counters.name}
+                          </Badge>
+                        ) : (
+                          <span className="text-muted-foreground">Unassigned</span>
+                        )}
+                      </td>
+                      <td className="px-5 py-4">{getRoleBadge(staff.role)}</td>
+                      <td className="px-5 py-4">
+                        <Badge variant={isActive ? 'success' : 'secondary'} className="text-[11px]">
+                          {isActive ? 'ACTIVE' : 'INACTIVE'}
+                        </Badge>
+                      </td>
+                      <td className="px-5 py-4 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="text-xs h-8"
+                            disabled={isMutating || !isActive}
+                            onClick={() => openAssignCounterModal(staff)}
+                          >
+                            <MonitorCheck className="mr-1 h-3.5 w-3.5 text-primary" />
+                            Assign Desk
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-8 px-2"
+                            disabled={isMutating}
+                            onClick={() => openEditStaffModal(staff)}
+                            title="Edit staff details"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-8 px-2"
+                            disabled={isMutating}
+                            onClick={() => handleToggleActive(staff)}
+                            title={isActive ? 'Deactivate staff' : 'Activate staff'}
+                          >
+                            <Power className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </Card>
       )}
 
-      {/* Add Staff Modal */}
+      {/* Add / Edit Staff Modal */}
       <Modal
-        isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
-        title="Add Staff Member"
-        description="Provision enterprise role, credentials, and initial branch deployment"
+        isOpen={isStaffModalOpen}
+        onClose={() => setIsStaffModalOpen(false)}
+        title={editingStaff ? 'Edit Staff Member' : 'Add Staff Member'}
+        description={
+          editingStaff
+            ? 'Update staff details, role privileges, and branch/department assignment'
+            : 'Provision enterprise role, Supabase Auth credentials, and branch deployment'
+        }
       >
-        <form onSubmit={handleAddStaff} className="space-y-4">
+        <form onSubmit={handleSaveStaff} className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <Input
               label="First Name"
@@ -336,6 +537,7 @@ export function StaffManagementPage() {
               placeholder="vikram@enterprise.com"
               value={formData.email}
               onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              disabled={Boolean(editingStaff)}
               required
             />
             <Input
@@ -347,31 +549,58 @@ export function StaffManagementPage() {
             />
           </div>
 
-          <Input
-            label="Temporary Password"
-            type="password"
-            placeholder="Min 8 chars, 1 uppercase, 1 number"
-            value={formData.password}
-            onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-            required
-          />
+          <div className="grid grid-cols-2 gap-4">
+            <Input
+              label="Phone (Optional)"
+              placeholder="+91 98765 43210"
+              value={formData.phone}
+              onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+            />
+            <Select
+              label="Role"
+              value={formData.role}
+              onChange={(e) => setFormData({ ...formData, role: e.target.value as UserRole })}
+              options={roleOptions}
+            />
+          </div>
 
-          <Select
-            label="Role"
-            value={formData.role}
-            onChange={(e) => setFormData({ ...formData, role: e.target.value as UserRole })}
-            options={[
-              { value: UserRole.STAFF, label: 'Staff' },
-              { value: UserRole.BRANCH_MANAGER, label: 'Branch Manager' },
-              { value: UserRole.ADMIN, label: 'Admin' },
-            ]}
-          />
+          {!editingStaff && (
+            <Input
+              label="Temporary Password"
+              type="password"
+              minLength={8}
+              placeholder="Min 8 chars, uppercase, lowercase, number"
+              value={formData.password}
+              onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+              required
+            />
+          )}
+
+          <div className="grid grid-cols-2 gap-4">
+            <Select
+              label="Assigned Branch"
+              value={formData.branchId}
+              onChange={(e) => setFormData({ ...formData, branchId: e.target.value, departmentId: '' })}
+              options={branches.map((b) => ({ label: b.name, value: b.id }))}
+            />
+            <Select
+              label="Department (Optional)"
+              value={formData.departmentId}
+              onChange={(e) => setFormData({ ...formData, departmentId: e.target.value })}
+              options={[
+                { label: 'General / Unassigned', value: '' },
+                ...modalDepartments.map((d) => ({ label: d.name, value: d.id })),
+              ]}
+            />
+          </div>
 
           <div className="flex justify-end space-x-2 pt-4 border-t border-border">
-            <Button variant="outline" type="button" onClick={() => setIsAddModalOpen(false)}>
+            <Button variant="outline" type="button" onClick={() => setIsStaffModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">Add Staff Member</Button>
+            <Button type="submit" isLoading={isMutating}>
+              {editingStaff ? 'Save Changes' : 'Add Staff Member'}
+            </Button>
           </div>
         </form>
       </Modal>
@@ -380,31 +609,27 @@ export function StaffManagementPage() {
       <Modal
         isOpen={isAssignModalOpen}
         onClose={() => setIsAssignModalOpen(false)}
-        title={`Assign Desk — ${selectedStaff?.profile?.first_name || ''}`}
-        description="Bind this staff member to an operational counter desk for their shift"
+        title={`Assign Desk — ${(selectedStaff?.profiles || selectedStaff?.profile)?.first_name || 'Staff'}`}
+        description="Bind this staff member to an operational counter desk at their assigned branch"
       >
         <form onSubmit={handleAssignCounter} className="space-y-4">
-          {branchCounters.length > 0 ? (
+          {assignCounters.length > 0 ? (
             <Select
               label="Target Counter"
               value={selectedCounterId}
               onChange={(e) => setSelectedCounterId(e.target.value)}
               options={[
                 { value: '', label: 'Select a counter...' },
-                ...branchCounters.map((c) => ({
+                ...assignCounters.map((c) => ({
                   value: c.id,
                   label: `${c.name} (#${c.number})`,
                 })),
               ]}
             />
           ) : (
-            <Input
-              label="Target Counter UUID"
-              placeholder="No counters found in selected branch"
-              value={selectedCounterId}
-              onChange={(e) => setSelectedCounterId(e.target.value)}
-              required
-            />
+            <div className="rounded-md border border-dashed border-border p-4 text-xs text-muted-foreground">
+              No active counters found for this staff member&apos;s branch. Create a counter first.
+            </div>
           )}
 
           <div className="p-3 bg-muted/40 rounded-xl border border-border text-xs text-muted-foreground">
@@ -415,7 +640,9 @@ export function StaffManagementPage() {
             <Button variant="outline" type="button" onClick={() => setIsAssignModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">Confirm Assignment</Button>
+            <Button type="submit" disabled={!selectedCounterId} isLoading={isMutating}>
+              Confirm Assignment
+            </Button>
           </div>
         </form>
       </Modal>

@@ -5,14 +5,20 @@ import { Branch, BranchSettings } from '@smart-queue/shared';
 
 export class BranchService {
   /**
-   * List active branches for customer/kiosk catalog (optionally filtered by organizationId)
+   * List active branches for customer/kiosk catalog (strictly belonging to active organizations)
    */
-  async listPublicBranches(organizationId?: string) {
+  async listPublicBranches(
+    organizationId?: string,
+    filters?: { search?: string; location?: string }
+  ) {
     const supabase = getSupabaseAdmin();
     let query = supabase
       .from('branches')
-      .select('id, organization_id, name, code, address_line1, city, state, country, phone, is_active, organizations(id, name, code)')
+      .select(
+        'id, organization_id, name, code, address_line1, address_line2, city, state, postal_code, country, phone, email, is_active, organizations!inner(id, name, code, website, is_active)'
+      )
       .eq('is_active', true)
+      .eq('organizations.is_active', true)
       .order('name');
 
     if (organizationId) {
@@ -23,7 +29,58 @@ export class BranchService {
     if (error) {
       throw new AppError(`Failed to fetch active branches: ${error.message}`, 500);
     }
-    return data || [];
+
+    let result = data || [];
+    const search = filters?.search?.trim().toLowerCase();
+    if (search) {
+      result = result.filter(
+        (b: any) =>
+          b.name?.toLowerCase().includes(search) ||
+          b.code?.toLowerCase().includes(search) ||
+          b.city?.toLowerCase().includes(search) ||
+          b.state?.toLowerCase().includes(search) ||
+          b.address_line1?.toLowerCase().includes(search)
+      );
+    }
+
+    const location = filters?.location?.trim().toLowerCase();
+    if (location) {
+      result = result.filter(
+        (b: any) =>
+          b.city?.toLowerCase().includes(location) ||
+          b.state?.toLowerCase().includes(location) ||
+          b.postal_code?.toLowerCase().includes(location)
+      );
+    }
+
+    return result;
+  }
+
+  /**
+   * Get public branch details (strictly active branch & active organization)
+   */
+  async getPublicBranchById(branchId: string) {
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase
+      .from('branches')
+      .select(
+        'id, organization_id, name, code, address_line1, address_line2, city, state, postal_code, country, phone, email, is_active, organizations!inner(id, name, code, website, is_active), branch_settings(timezone, operating_hours, max_capacity, allow_walkins, allow_appointments), departments(id, name, code, description, is_active)'
+      )
+      .eq('id', branchId)
+      .eq('is_active', true)
+      .eq('organizations.is_active', true)
+      .single();
+
+    if (error || !data) {
+      throw new AppError('Branch not found', 404);
+    }
+
+    return {
+      ...data,
+      departments: Array.isArray((data as any).departments)
+        ? (data as any).departments.filter((d: any) => d.is_active === true)
+        : [],
+    };
   }
 
   /**
@@ -231,6 +288,53 @@ export class BranchService {
    */
   async deactivateBranch(branchId: string, userId?: string) {
     return this.updateBranch(branchId, { isActive: false }, userId);
+  }
+
+  /**
+   * Permanently delete a branch only when safe (no active tickets or appointments)
+   */
+  async deleteBranch(branchId: string, userId?: string) {
+    const supabase = getSupabaseAdmin();
+    const existing = await this.getBranchById(branchId);
+
+    const [{ count: activeTicketCount }, { count: activeApptCount }] = await Promise.all([
+      supabase
+        .from('queue_tickets')
+        .select('id', { count: 'exact', head: true })
+        .eq('branch_id', branchId)
+        .in('status', ['WAITING', 'CALLED', 'SERVING']),
+      supabase
+        .from('appointments')
+        .select('id', { count: 'exact', head: true })
+        .eq('branch_id', branchId)
+        .in('status', ['SCHEDULED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS']),
+    ]);
+
+    if ((activeTicketCount ?? 0) > 0 || (activeApptCount ?? 0) > 0) {
+      throw new AppError(
+        'Cannot delete branch while it has active queue tickets or appointments. Deactivate it instead.',
+        409
+      );
+    }
+
+    const { error } = await supabase.from('branches').delete().eq('id', branchId);
+    if (error) {
+      throw new AppError(
+        `Cannot delete branch because it is referenced by existing records. Deactivate it instead. (${error.message})`,
+        409
+      );
+    }
+
+    await recordAuditLog({
+      organizationId: existing.organization_id,
+      userId,
+      action: 'BRANCH_DELETED',
+      entityType: 'BRANCH',
+      entityId: branchId,
+      oldValues: { name: existing.name, code: existing.code },
+    });
+
+    return { id: branchId, deleted: true };
   }
 }
 

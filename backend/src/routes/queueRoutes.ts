@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { queueController } from '../controllers/queueController.js';
 import { authenticate } from '../middleware/auth.js';
 import { requireRole, requireStaff, requireBranchManager } from '../middleware/rbac.js';
+import { requireBranchAccess } from '../middleware/branchScope.js';
+import { getParam } from '../utils/params.js';
 import { validateBody, validateQuery } from '../middleware/validate.js';
 import {
   createTicketSchema,
@@ -18,6 +20,9 @@ const router = Router();
 // ==============================================================================
 // CUSTOMER & WALK-IN QUEUE ROUTES
 // ==============================================================================
+
+// Authenticated customer's own tickets
+router.get('/my-tickets', authenticate, queueController.getMyTickets);
 
 // Generate token (Optional authentication: logged-in customer or guest walk-in)
 router.post(
@@ -68,18 +73,22 @@ router.post(
   queueController.cancelTicket
 );
 
-// Active queue list (filtered)
+// Active queue list (filtered, staff/manager/admin only, scoped to branch)
 router.get(
   '/active/:branchId',
   authenticate,
+  requireStaff,
+  requireBranchAccess((req) => getParam(req.params.branchId)),
   validateQuery(queueFilterSchema),
   queueController.getActiveQueue
 );
 
-// Branch queue overview stats
+// Branch queue overview stats (staff/manager/admin only, scoped to branch)
 router.get(
   '/stats/:branchId',
   authenticate,
+  requireStaff,
+  requireBranchAccess((req) => getParam(req.params.branchId)),
   queueController.getQueueStats
 );
 

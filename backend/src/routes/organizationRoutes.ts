@@ -9,6 +9,10 @@ import { getParam } from '../utils/params.js';
 
 const router = Router();
 
+// Public/Customer catalog of active organizations and safe public details
+router.get('/public', (req, res, next) => organizationController.listPublic(req, res, next));
+router.get('/public/:id', (req, res, next) => organizationController.getPublicById(req, res, next));
+
 router.use(authenticate);
 
 router.get('/', (req, res, next) => organizationController.list(req, res, next));

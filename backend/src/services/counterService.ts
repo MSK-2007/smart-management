@@ -60,6 +60,32 @@ export class CounterService {
   ) {
     const supabase = getSupabaseAdmin();
 
+    // Validate branch belongs to organization
+    const { data: branch, error: branchErr } = await supabase
+      .from('branches')
+      .select('id, organization_id')
+      .eq('id', data.branchId)
+      .single();
+
+    if (branchErr || !branch) {
+      throw new AppError('Target branch not found', 404);
+    }
+    if (branch.organization_id !== data.organizationId) {
+      throw new AppError('Branch does not belong to the specified organization', 400);
+    }
+
+    // Validate department belongs to branch if provided
+    if (data.departmentId) {
+      const { data: dept, error: deptErr } = await supabase
+        .from('departments')
+        .select('id, branch_id, organization_id')
+        .eq('id', data.departmentId)
+        .single();
+      if (deptErr || !dept || dept.branch_id !== data.branchId) {
+        throw new AppError('Department does not belong to the specified branch', 400);
+      }
+    }
+
     const { data: counter, error } = await supabase
       .from('counters')
       .insert({
@@ -115,6 +141,18 @@ export class CounterService {
     userId?: string
   ) {
     const supabase = getSupabaseAdmin();
+    const existing = await this.getCounterById(counterId);
+
+    if (data.departmentId) {
+      const { data: dept, error: deptErr } = await supabase
+        .from('departments')
+        .select('id, branch_id')
+        .eq('id', data.departmentId)
+        .single();
+      if (deptErr || !dept || dept.branch_id !== existing.branch_id) {
+        throw new AppError('Department does not belong to this counter branch', 400);
+      }
+    }
 
     const updatePayload: Record<string, unknown> = {};
     if (data.name !== undefined) updatePayload.name = data.name;
@@ -181,6 +219,53 @@ export class CounterService {
     });
 
     return updated;
+  }
+
+  /**
+   * Delete counter only when safe (no current ticket or active tickets)
+   */
+  async deleteCounter(counterId: string, userId?: string) {
+    const supabase = getSupabaseAdmin();
+    const existing = await this.getCounterById(counterId);
+
+    if (existing.current_ticket_id) {
+      throw new AppError(
+        'Cannot delete counter while it is actively serving a ticket. Deactivate it instead.',
+        409
+      );
+    }
+
+    const { count: activeTickets } = await supabase
+      .from('queue_tickets')
+      .select('id', { count: 'exact', head: true })
+      .eq('counter_id', counterId)
+      .in('status', ['WAITING', 'CALLED', 'SERVING']);
+
+    if ((activeTickets ?? 0) > 0) {
+      throw new AppError(
+        'Cannot delete counter while it is referenced by active queue tickets. Deactivate it instead.',
+        409
+      );
+    }
+
+    const { error } = await supabase.from('counters').delete().eq('id', counterId);
+    if (error) {
+      throw new AppError(
+        `Cannot delete counter because it is referenced by existing records. Deactivate it instead. (${error.message})`,
+        409
+      );
+    }
+
+    await recordAuditLog({
+      organizationId: existing.organization_id,
+      userId,
+      action: 'COUNTER_DELETED',
+      entityType: 'COUNTER',
+      entityId: counterId,
+      oldValues: { name: existing.name, number: existing.number },
+    });
+
+    return { id: counterId, deleted: true };
   }
 }
 

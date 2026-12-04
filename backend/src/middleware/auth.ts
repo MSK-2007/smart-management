@@ -93,3 +93,16 @@ export async function authenticate(
     next(error);
   }
 }
+
+export async function optionalAuthenticate(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    next();
+    return;
+  }
+  return authenticate(req, res, next);
+}

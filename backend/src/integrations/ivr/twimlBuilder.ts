@@ -135,4 +135,41 @@ export class TwiMLBuilder {
 
     return { xml, text };
   }
+
+  public static buildInvalidInput(
+    language: IVRLanguage,
+    redirectUrl = '/api/v1/integrations/ivr/voice'
+  ): { xml: string; text: string } {
+    const voice = TwiMLBuilder.getVoice(language);
+    const langCode = TwiMLBuilder.getLangCode(language);
+    const text =
+      language === 'kn'
+        ? 'ಅಮಾನ್ಯ ಆಯ್ಕೆ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.'
+        : 'Invalid selection. Please try again.';
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Say voice="${voice}" language="${langCode}">${text}</Say>
+  <Redirect>${redirectUrl}</Redirect>
+</Response>`;
+
+    return { xml, text };
+  }
+
+  public static buildError(language: IVRLanguage): { xml: string; text: string } {
+    const voice = TwiMLBuilder.getVoice(language);
+    const langCode = TwiMLBuilder.getLangCode(language);
+    const text =
+      language === 'kn'
+        ? 'ಕ್ಷಮಿಸಿ, ತಾಂತ್ರಿಕ ದೋಷ ಉಂಟಾಗಿದೆ. ದಯವಿಟ್ಟು ನಂತರ ಮತ್ತೆ ಕರೆ ಮಾಡಿ.'
+        : 'Sorry, we are experiencing a temporary system error. Please try your call again later.';
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Say voice="${voice}" language="${langCode}">${text}</Say>
+  <Hangup/>
+</Response>`;
+
+    return { xml, text };
+  }
 }

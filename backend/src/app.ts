@@ -5,6 +5,7 @@ import morgan from 'morgan';
 import rateLimit from 'express-rate-limit';
 import { env } from './config/env.js';
 import apiRouter from './routes/index.js';
+import { healthCheckHandler } from './routes/systemRoutes.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 export function createApp(): Express {
@@ -69,7 +70,9 @@ export function createApp(): Express {
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
-  // 6. API Routes
+  // 6. Health & API Routes
+  app.get('/api/health', healthCheckHandler);
+  app.get(`${env.API_PREFIX}/health`, healthCheckHandler);
   app.use(env.API_PREFIX, apiRouter);
 
   // 7. 404 Handler

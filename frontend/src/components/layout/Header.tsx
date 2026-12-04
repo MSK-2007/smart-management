@@ -3,6 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Sun, Moon, LogOut, ChevronDown, Menu, PanelLeft } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
 import { useTheme } from '../../context/ThemeContext.js';
+import { useDemoIndicator } from '../../hooks/useDemoIndicator.js';
+import { UserRole } from '@smart-queue/shared';
 
 interface HeaderProps {
   onToggleSidebar?: () => void;
@@ -20,11 +22,14 @@ const ROUTE_TITLES: Record<string, string> = {
   '/admin/counters': 'Service Counters',
   '/admin/staff': 'Staff & Role Assignments',
   '/admin/settings': 'System Settings',
+  '/admin/platform': 'Platform Governance',
 };
 
 export function Header({ onToggleSidebar, onOpenMobileSidebar }: HeaderProps) {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { hasDemoData, isDemoAccount } = useDemoIndicator();
+  const isAdmin = user?.role === UserRole.SUPER_ADMIN || user?.role === UserRole.ADMIN;
   const location = useLocation();
   const navigate = useNavigate();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -68,6 +73,23 @@ export function Header({ onToggleSidebar, onOpenMobileSidebar }: HeaderProps) {
       </div>
 
       <div className="flex items-center gap-2">
+        {hasDemoData && (
+          <span
+            title={
+              isAdmin
+                ? 'Administrator Notice: Demo organizations/accounts (@demo.smartqueue.local) are active in this environment.'
+                : 'Demo dataset is active'
+            }
+            className="inline-flex items-center gap-1.5 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/60 dark:text-amber-300"
+          >
+            <span>DEMO DATA</span>
+            {isAdmin && (
+              <span className="hidden sm:inline font-normal normal-case tracking-normal opacity-85">
+                · {isDemoAccount ? 'Demo Admin' : 'Demo Env'}
+              </span>
+            )}
+          </span>
+        )}
         <button
           type="button"
           onClick={toggleTheme}

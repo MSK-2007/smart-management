@@ -110,31 +110,56 @@ export class WhatsAppService {
     // Persist to notifications and notification_logs tables
     let notificationId: string | undefined;
     try {
-      const { data: notifData } = await supabaseAdmin
-        .from('notifications')
-        .insert({
-          organization_id: organizationId,
-          customer_id: customerId || '00000000-0000-0000-0000-000000000000',
-          ticket_id: ticketId || null,
-          channel: NotificationChannel.WHATSAPP,
-          recipient: payload.to,
-          subject: template.name,
-          content: renderedText,
-          status: clientResult.success ? NotificationStatus.DELIVERED : NotificationStatus.FAILED,
-          retry_count: 0,
-        })
-        .select('id')
-        .single();
+      let resolvedCustomerId = customerId;
+      if (!resolvedCustomerId) {
+        const { data: custRow } = await supabaseAdmin
+          .from('customers')
+          .select('id')
+          .eq('organization_id', organizationId)
+          .eq('phone', payload.to)
+          .maybeSingle();
+        resolvedCustomerId = custRow?.id;
+      }
 
-      if (notifData) {
-        notificationId = notifData.id;
-        await supabaseAdmin.from('notification_logs').insert({
-          notification_id: notificationId,
-          channel: NotificationChannel.WHATSAPP,
-          status: clientResult.success ? NotificationStatus.DELIVERED : NotificationStatus.FAILED,
-          response_payload: (clientResult.rawResponse as Record<string, unknown>) || { simulated: clientResult.isSimulated },
-          error_message: clientResult.error || null,
-        });
+      if (resolvedCustomerId) {
+        const initialStatus = clientResult.success ? NotificationStatus.SENT : NotificationStatus.FAILED;
+        const { data: notifData, error: notifErr } = await supabaseAdmin
+          .from('notifications')
+          .insert({
+            organization_id: organizationId,
+            customer_id: resolvedCustomerId,
+            ticket_id: ticketId || null,
+            channel: NotificationChannel.WHATSAPP,
+            recipient: payload.to,
+            subject: template.name,
+            content: renderedText,
+            status: initialStatus,
+            retry_count: 0,
+          })
+          .select('id')
+          .single();
+
+        if (notifErr) {
+          logger.error('[WhatsApp DB Notification Insert Error]:', notifErr.message);
+        } else if (notifData) {
+          notificationId = notifData.id;
+          const basePayload =
+            clientResult.rawResponse && typeof clientResult.rawResponse === 'object'
+              ? (clientResult.rawResponse as Record<string, unknown>)
+              : {};
+          await supabaseAdmin.from('notification_logs').insert({
+            notification_id: notificationId,
+            channel: NotificationChannel.WHATSAPP,
+            status: initialStatus,
+            response_payload: {
+              ...basePayload,
+              simulated: clientResult.isSimulated,
+            },
+            error_message: clientResult.error || null,
+          });
+        }
+      } else {
+        logger.debug(`[WhatsApp DB Logging] Skipping notification insert; no customer record for phone ${payload.to}`);
       }
     } catch (dbErr) {
       logger.error('[WhatsApp DB Logging Error]:', dbErr);

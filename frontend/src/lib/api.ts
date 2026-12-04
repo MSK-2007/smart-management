@@ -46,10 +46,17 @@ export async function apiRequest<T>(
     ...(options.headers || {}),
   };
 
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-    ...options,
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}`, {
+      ...options,
+      headers,
+    });
+  } catch (networkErr: any) {
+    throw new Error(
+      `Unable to reach API server (${API_BASE_URL}): ${networkErr?.message || 'Network error'}`
+    );
+  }
 
   const contentType = response.headers.get('content-type') || '';
   const rawText = await response.text();

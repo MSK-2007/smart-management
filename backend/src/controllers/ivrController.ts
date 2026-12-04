@@ -79,7 +79,13 @@ export class IVRController {
       return;
     }
 
-    const digits = req.body?.Digits || req.query?.Digits;
+    const digits = (req.body?.Digits || req.query?.Digits || '').toString().trim();
+    if (digits !== '1' && digits !== '2') {
+      const invalid = TwiMLBuilder.buildInvalidInput('en', '/api/v1/integrations/ivr/voice');
+      res.type('text/xml').send(invalid.xml);
+      return;
+    }
+
     const selectedLang: IVRLanguage = digits === '2' ? 'kn' : 'en';
 
     const prompt = TwiMLBuilder.buildTokenPrompt(selectedLang);
@@ -96,19 +102,31 @@ export class IVRController {
       return;
     }
 
-    const digits = (req.body?.Digits || req.query?.Digits || '').toString();
+    const digits = (req.body?.Digits || req.query?.Digits || '').toString().trim();
     const lang: IVRLanguage = (req.query?.lang as IVRLanguage) === 'kn' ? 'kn' : 'en';
 
-    const ticket = await ivrService.lookupTicketByDigits(digits);
-
-    if (!ticket) {
-      const notFound = TwiMLBuilder.buildNotFound(lang, digits);
-      res.type('text/xml').send(notFound.xml);
+    if (!digits || !/^\d+$/.test(digits)) {
+      const invalid = TwiMLBuilder.buildInvalidInput(lang, `/api/v1/integrations/ivr/voice?lang=${lang}`);
+      res.type('text/xml').send(invalid.xml);
       return;
     }
 
-    const announcement = TwiMLBuilder.buildStatusAnnouncement(lang, ticket);
-    res.type('text/xml').send(announcement.xml);
+    try {
+      const ticket = await ivrService.lookupTicketByDigits(digits);
+
+      if (!ticket) {
+        const notFound = TwiMLBuilder.buildNotFound(lang, digits);
+        res.type('text/xml').send(notFound.xml);
+        return;
+      }
+
+      const announcement = TwiMLBuilder.buildStatusAnnouncement(lang, ticket);
+      res.type('text/xml').send(announcement.xml);
+    } catch (err) {
+      logger.error('[IVR Webhook] Error looking up token:', err instanceof Error ? err.message : 'Unknown error');
+      const errTwiml = TwiMLBuilder.buildError(lang);
+      res.type('text/xml').send(errTwiml.xml);
+    }
   }
 
   /**

@@ -16,18 +16,27 @@ const router = Router();
 
 router.use(authenticate);
 
-router.get('/organization/:organizationId', requireOrgAccess((req) => getParam(req.params.organizationId)), (req, res, next) => staffController.list(req, res, next));
-router.get('/:id', (req, res, next) => staffController.getById(req, res, next));
+router.get(
+  '/organization/:organizationId',
+  requireRole([UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.BRANCH_MANAGER, UserRole.STAFF]),
+  requireOrgAccess((req) => getParam(req.params.organizationId)),
+  (req, res, next) => staffController.list(req, res, next)
+);
+router.get(
+  '/:id',
+  requireRole([UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.BRANCH_MANAGER, UserRole.STAFF]),
+  (req, res, next) => staffController.getById(req, res, next)
+);
 router.post(
   '/',
-  requireRole([UserRole.ADMIN, UserRole.SUPER_ADMIN]),
+  requireRole([UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.BRANCH_MANAGER]),
   validate(createStaffSchema),
   requireOrgAccess((req) => req.body.organizationId),
   (req, res, next) => staffController.addStaff(req, res, next)
 );
 router.patch(
   '/:id',
-  requireRole([UserRole.ADMIN, UserRole.SUPER_ADMIN]),
+  requireRole([UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.BRANCH_MANAGER]),
   validate(updateStaffSchema),
   (req, res, next) => staffController.updateStaff(req, res, next)
 );

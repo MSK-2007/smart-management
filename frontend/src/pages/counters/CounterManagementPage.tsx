@@ -4,6 +4,10 @@ import {
   Plus,
   RefreshCw,
   AlertCircle,
+  Pencil,
+  Trash2,
+  Power,
+  Search,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/Card.js';
 import { Button } from '../../components/ui/Button.js';
@@ -12,7 +16,7 @@ import { Modal } from '../../components/ui/Modal.js';
 import { Input } from '../../components/ui/Input.js';
 import { Select } from '../../components/ui/Select.js';
 import { Tabs } from '../../components/ui/Tabs.js';
-import { CounterStatus, Counter } from '@smart-queue/shared';
+import { CounterStatus, Counter, Department } from '@smart-queue/shared';
 import { api } from '../../lib/api.js';
 import { useOrgBranchScope } from '../../hooks/useOrgBranchScope.js';
 
@@ -30,11 +34,16 @@ export function CounterManagementPage() {
   } = useOrgBranchScope();
 
   const [activeTab, setActiveTab] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [deptFilter, setDeptFilter] = useState<string>('');
   const [counters, setCounters] = useState<Counter[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isMutating, setIsMutating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingCounter, setEditingCounter] = useState<Counter | null>(null);
   const [formData, setFormData] = useState({
     name: '',
     number: '',
@@ -44,17 +53,24 @@ export function CounterManagementPage() {
   const branchId = selectedBranchId;
   const orgId = selectedOrgId;
 
-  const fetchCounters = useCallback(async () => {
+  const fetchCountersAndDepts = useCallback(async () => {
     if (!branchId) {
       setCounters([]);
+      setDepartments([]);
       return;
     }
     setIsLoading(true);
     setError(null);
     try {
-      const response = await api.get<Counter[]>(`/counters/branch/${branchId}`);
-      if (response.success && response.data) {
-        setCounters(response.data);
+      const [counterRes, deptRes] = await Promise.all([
+        api.get<Counter[]>(`/counters/branch/${branchId}`),
+        api.get<Department[]>(`/departments/branch/${branchId}?includeInactive=true`),
+      ]);
+      if (counterRes.success && counterRes.data) {
+        setCounters(counterRes.data);
+      }
+      if (deptRes.success && deptRes.data) {
+        setDepartments(deptRes.data);
       }
     } catch (err: any) {
       setError(err?.message || 'Failed to fetch counters');
@@ -64,33 +80,58 @@ export function CounterManagementPage() {
   }, [branchId]);
 
   useEffect(() => {
-    fetchCounters();
-  }, [fetchCounters]);
+    fetchCountersAndDepts();
+  }, [fetchCountersAndDepts]);
 
-  const handleCreateCounter = async (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingCounter(null);
+    setFormData({ name: '', number: '', departmentId: '' });
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (counter: Counter) => {
+    setEditingCounter(counter);
+    setFormData({
+      name: counter.name,
+      number: counter.number,
+      departmentId: counter.department_id || '',
+    });
+    setIsModalOpen(true);
+  };
+
+  const handleSaveCounter = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIsMutating(true);
     setError(null);
     try {
-      const response = await api.post<Counter>('/counters', {
-        organizationId: orgId,
-        branchId,
-        name: formData.name,
-        number: formData.number,
-        status: CounterStatus.OFFLINE,
-        departmentId: formData.departmentId || null,
-      });
-
-      if (response.success && response.data) {
-        setCounters((prev) => [...prev, response.data!]);
-        setIsModalOpen(false);
-        setFormData({ name: '', number: '', departmentId: '' });
+      if (editingCounter) {
+        await api.patch(`/counters/${editingCounter.id}`, {
+          name: formData.name.trim(),
+          number: formData.number.trim(),
+          departmentId: formData.departmentId || null,
+        });
+      } else {
+        await api.post<Counter>('/counters', {
+          organizationId: orgId,
+          branchId,
+          name: formData.name.trim(),
+          number: formData.number.trim(),
+          status: CounterStatus.OFFLINE,
+          departmentId: formData.departmentId || null,
+        });
       }
+      setIsModalOpen(false);
+      await fetchCountersAndDepts();
     } catch (err: any) {
-      setError(err?.message || 'Failed to create counter');
+      setError(err?.message || 'Failed to save counter');
+    } finally {
+      setIsMutating(false);
     }
   };
 
   const handleUpdateStatus = async (counterId: string, newStatus: CounterStatus) => {
+    setIsMutating(true);
+    setError(null);
     try {
       await api.patch(`/counters/${counterId}/status`, { status: newStatus });
       setCounters((prev) =>
@@ -98,12 +139,45 @@ export function CounterManagementPage() {
       );
     } catch (err: any) {
       setError(err?.message || 'Failed to update counter status');
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleToggleActive = async (counter: Counter) => {
+    setIsMutating(true);
+    setError(null);
+    try {
+      await api.patch(`/counters/${counter.id}`, { isActive: !counter.is_active });
+      await fetchCountersAndDepts();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to update counter active state');
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleDeleteCounter = async (counter: Counter) => {
+    if (!window.confirm(`Delete counter "${counter.name}" (#${counter.number})?`)) return;
+    setIsMutating(true);
+    setError(null);
+    try {
+      await api.delete(`/counters/${counter.id}`);
+      await fetchCountersAndDepts();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to delete counter');
+    } finally {
+      setIsMutating(false);
     }
   };
 
   const filteredCounters = counters.filter((c) => {
-    if (activeTab === 'ALL') return true;
-    return c.status === activeTab;
+    const matchesTab = activeTab === 'ALL' || c.status === activeTab;
+    const matchesDept = !deptFilter || c.department_id === deptFilter;
+    const q = searchQuery.trim().toLowerCase();
+    const matchesSearch =
+      !q || c.name.toLowerCase().includes(q) || c.number.toLowerCase().includes(q);
+    return matchesTab && matchesDept && matchesSearch;
   });
 
   const getStatusBadge = (status: CounterStatus) => {
@@ -148,7 +222,7 @@ export function CounterManagementPage() {
             Counter Management
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Real-time counter operational states, department assignments, and staff bindings.
+            Real-time counter operational states, department assignments, and lifecycle controls.
           </p>
         </div>
 
@@ -171,11 +245,11 @@ export function CounterManagementPage() {
               />
             </div>
           )}
-          <Button variant="outline" size="sm" onClick={fetchCounters} disabled={isLoading || isLoadingScope}>
+          <Button variant="outline" size="sm" onClick={fetchCountersAndDepts} disabled={isLoading || isLoadingScope || isMutating}>
             <RefreshCw className={`h-4 w-4 mr-1 ${isLoading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
-          <Button size="sm" onClick={() => setIsModalOpen(true)} disabled={!branchId}>
+          <Button size="sm" onClick={openCreateModal} disabled={!branchId || isMutating}>
             <Plus className="mr-1.5 h-4 w-4" />
             Add Counter
           </Button>
@@ -196,8 +270,8 @@ export function CounterManagementPage() {
         </div>
       )}
 
-      {/* Filter Tabs */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+      {/* Filter Tabs & Search */}
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
         <Tabs
           activeTab={activeTab}
           onChange={setActiveTab}
@@ -209,6 +283,30 @@ export function CounterManagementPage() {
             { id: CounterStatus.OFFLINE, label: 'Offline', count: counters.filter((c) => c.status === CounterStatus.OFFLINE).length },
           ]}
         />
+
+        <div className="flex items-center gap-2 w-full lg:w-auto">
+          <div className="relative flex-1 lg:w-52">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input
+              placeholder="Search name or #..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-9"
+            />
+          </div>
+          {departments.length > 0 && (
+            <div className="w-44">
+              <Select
+                value={deptFilter}
+                onChange={(e) => setDeptFilter(e.target.value)}
+                options={[
+                  { label: 'All Departments', value: '' },
+                  ...departments.map((d) => ({ label: d.name, value: d.id })),
+                ]}
+              />
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Loading or Empty State */}
@@ -222,26 +320,35 @@ export function CounterManagementPage() {
           <MonitorCheck className="h-10 w-10 mx-auto mb-2 text-muted-foreground/50" />
           <h3 className="font-semibold text-foreground">No counters configured</h3>
           <p className="text-xs mt-1">Add physical counters to this branch to start serving queue tickets.</p>
-          <Button className="mt-4" size="sm" onClick={() => setIsModalOpen(true)}>
+          <Button className="mt-4" size="sm" onClick={openCreateModal} disabled={!branchId}>
             Add Counter
           </Button>
+        </Card>
+      ) : filteredCounters.length === 0 ? (
+        <Card className="p-6 text-center text-xs text-muted-foreground">
+          No counters match your current filter.
         </Card>
       ) : (
         /* Counters Grid */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-          {filteredCounters.map((counter) => (
+          {filteredCounters.map((counter: any) => (
             <Card key={counter.id} className="relative overflow-hidden hover:border-primary/50 transition-all shadow-sm">
               <CardHeader className="pb-3">
-                <div className="flex justify-between items-start">
-                  <div className="flex items-center space-x-2.5">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted font-bold text-base text-foreground border border-border">
+                <div className="flex justify-between items-start gap-2">
+                  <div className="flex items-center space-x-2.5 min-w-0">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted font-bold text-base text-foreground border border-border">
                       {counter.number}
                     </div>
-                    <div>
-                      <CardTitle className="text-sm font-semibold">{counter.name}</CardTitle>
-                      <CardDescription className="text-[11px] truncate">Desk #{counter.number}</CardDescription>
+                    <div className="min-w-0">
+                      <CardTitle className="text-sm font-semibold truncate">{counter.name}</CardTitle>
+                      <CardDescription className="text-[11px] truncate">
+                        {counter.departments?.name || `Desk #${counter.number}`}
+                      </CardDescription>
                     </div>
                   </div>
+                  <Badge variant={counter.is_active ? 'outline' : 'secondary'} className="text-[10px] shrink-0">
+                    {counter.is_active ? 'Active' : 'Inactive'}
+                  </Badge>
                 </div>
               </CardHeader>
               <CardContent className="space-y-3 pt-0">
@@ -265,6 +372,7 @@ export function CounterManagementPage() {
                     size="sm"
                     variant={counter.status === CounterStatus.AVAILABLE ? 'primary' : 'outline'}
                     className="text-[11px] h-7"
+                    disabled={isMutating || !counter.is_active}
                     onClick={() => handleUpdateStatus(counter.id, CounterStatus.AVAILABLE)}
                   >
                     Available
@@ -273,6 +381,7 @@ export function CounterManagementPage() {
                     size="sm"
                     variant={counter.status === CounterStatus.BREAK ? 'primary' : 'outline'}
                     className="text-[11px] h-7"
+                    disabled={isMutating || !counter.is_active}
                     onClick={() => handleUpdateStatus(counter.id, CounterStatus.BREAK)}
                   >
                     Break
@@ -281,6 +390,7 @@ export function CounterManagementPage() {
                     size="sm"
                     variant={counter.status === CounterStatus.OCCUPIED ? 'primary' : 'outline'}
                     className="text-[11px] h-7"
+                    disabled={isMutating || !counter.is_active}
                     onClick={() => handleUpdateStatus(counter.id, CounterStatus.OCCUPIED)}
                   >
                     Occupied
@@ -289,9 +399,42 @@ export function CounterManagementPage() {
                     size="sm"
                     variant={counter.status === CounterStatus.OFFLINE ? 'secondary' : 'outline'}
                     className="text-[11px] h-7"
+                    disabled={isMutating}
                     onClick={() => handleUpdateStatus(counter.id, CounterStatus.OFFLINE)}
                   >
                     Offline
+                  </Button>
+                </div>
+
+                <div className="pt-2 border-t border-border flex justify-end gap-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-xs"
+                    disabled={isMutating}
+                    onClick={() => openEditModal(counter)}
+                  >
+                    <Pencil className="mr-1 h-3 w-3" />
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-xs"
+                    disabled={isMutating}
+                    onClick={() => handleToggleActive(counter)}
+                  >
+                    <Power className="mr-1 h-3 w-3" />
+                    {counter.is_active ? 'Deactivate' : 'Activate'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-xs text-destructive hover:text-destructive"
+                    disabled={isMutating}
+                    onClick={() => handleDeleteCounter(counter)}
+                  >
+                    <Trash2 className="h-3 w-3" />
                   </Button>
                 </div>
               </CardContent>
@@ -300,14 +443,18 @@ export function CounterManagementPage() {
         </div>
       )}
 
-      {/* Add Counter Modal */}
+      {/* Add / Edit Counter Modal */}
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title="Add Counter"
-        description="Provision a new physical service desk at the branch"
+        title={editingCounter ? 'Edit Counter' : 'Add Counter'}
+        description={
+          editingCounter
+            ? 'Update counter display name, desk number, or department assignment'
+            : 'Provision a new physical service desk at the branch'
+        }
       >
-        <form onSubmit={handleCreateCounter} className="space-y-4">
+        <form onSubmit={handleSaveCounter} className="space-y-4">
           <Input
             label="Counter Display Name"
             placeholder="e.g. VIP Assistance Desk"
@@ -324,11 +471,23 @@ export function CounterManagementPage() {
             required
           />
 
+          <Select
+            label="Department (Optional)"
+            value={formData.departmentId}
+            onChange={(e) => setFormData({ ...formData, departmentId: e.target.value })}
+            options={[
+              { label: 'General / Unassigned', value: '' },
+              ...departments.map((d) => ({ label: d.name, value: d.id })),
+            ]}
+          />
+
           <div className="flex justify-end space-x-2 pt-4 border-t border-border">
             <Button variant="outline" type="button" onClick={() => setIsModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">Create Counter</Button>
+            <Button type="submit" isLoading={isMutating}>
+              {editingCounter ? 'Save Counter' : 'Create Counter'}
+            </Button>
           </div>
         </form>
       </Modal>

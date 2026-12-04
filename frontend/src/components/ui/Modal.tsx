@@ -44,29 +44,29 @@ export function Modal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      {/* Backdrop */}
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
       <div
-        className="fixed inset-0 bg-black/50 backdrop-blur-sm transition-opacity"
+        className="fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] transition-opacity"
         onClick={onClose}
       />
-      {/* Modal dialog */}
       <div
         className={cn(
-          'relative w-full rounded-2xl bg-card border border-border p-6 shadow-2xl z-10 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto',
+          'relative w-full rounded-lg bg-card border border-border p-5 shadow-xl z-10 max-h-[90vh] overflow-y-auto',
           maxWidths[maxWidth]
         )}
       >
-        <div className="flex items-start justify-between pb-4 border-b border-border">
+        <div className="flex items-start justify-between gap-4 pb-3.5 border-b border-border">
           <div>
-            <h3 className="text-lg font-semibold text-foreground">{title}</h3>
-            {description && <p className="text-sm text-muted-foreground mt-0.5">{description}</p>}
+            <h3 className="text-base font-semibold text-foreground">{title}</h3>
+            {description && <p className="text-xs text-muted-foreground mt-0.5">{description}</p>}
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            aria-label="Close modal"
+            className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
         <div className="mt-4">{children}</div>

@@ -22,8 +22,10 @@ import { StaffQueuePage } from './pages/staff/StaffQueuePage.js';
 import { AdminQueueControlPage } from './pages/admin/AdminQueueControlPage.js';
 import { IntelligenceDashboardPage } from './pages/admin/IntelligenceDashboardPage.js';
 import { CommunicationDashboardPage } from './pages/admin/CommunicationDashboardPage.js';
+import { SuperAdminPlatformPage } from './pages/admin/SuperAdminPlatformPage.js';
 
 // Customer & Public Pages
+import { LandingPage } from './pages/LandingPage.js';
 import { CustomerDashboardPage } from './pages/customer/CustomerDashboardPage.js';
 import { WalkInBookingPage } from './pages/customer/WalkInBookingPage.js';
 import { AppointmentBookingPage } from './pages/customer/AppointmentBookingPage.js';
@@ -90,12 +92,17 @@ export function App() {
                   <Route path="branches" element={<BranchManagementPage />} />
                   <Route path="settings" element={<SettingsPage />} />
                 </Route>
+
+                {/* Strictly Super Admin Only Routes */}
+                <Route element={<ProtectedRoute allowedRoles={[UserRole.SUPER_ADMIN]} />}>
+                  <Route path="platform" element={<SuperAdminPlatformPage />} />
+                </Route>
               </Route>
             </Route>
 
             {/* Root & Fallback */}
-            <Route path="/" element={<Navigate to="/customer" replace />} />
-            <Route path="*" element={<Navigate to="/customer" replace />} />
+            <Route path="/" element={<LandingPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </BrowserRouter>
       </AuthProvider>

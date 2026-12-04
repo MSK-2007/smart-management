@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { intelligenceService } from '../intelligence/intelligenceService.js';
+import { analyticsService } from '../intelligence/analyticsService.js';
 import { getParam } from '../utils/params.js';
 import { PriorityLevel } from '@smart-queue/shared';
 
@@ -110,6 +111,30 @@ export class IntelligenceController {
 
       const risk = await intelligenceService.evaluateAppointmentRisk(apptId, orgId);
       res.json({ success: true, data: risk });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getBranchAnalytics(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) return;
+      const branchId = getParam(req.params.branchId) || req.user.branch_id || '';
+      const days = req.query.days ? parseInt(String(req.query.days), 10) || 30 : 30;
+      const report = await analyticsService.getBranchAnalytics(branchId, req.user, days);
+      res.json({ success: true, data: report });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getBranchComparison(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) return;
+      const organizationId = typeof req.query.organizationId === 'string' && req.query.organizationId ? req.query.organizationId : undefined;
+      const days = req.query.days ? parseInt(String(req.query.days), 10) || 30 : 30;
+      const rows = await analyticsService.getBranchComparison(req.user, organizationId, days);
+      res.json({ success: true, data: rows });
     } catch (error) {
       next(error);
     }

@@ -13,6 +13,8 @@ import intelligenceRoutes from './intelligenceRoutes.js';
 import whatsappRoutes from './whatsappRoutes.js';
 import ivrRoutes from './ivrRoutes.js';
 import automationRoutes from './automationRoutes.js';
+import notificationRoutes from './notificationRoutes.js';
+import platformRoutes from './platformRoutes.js';
 
 const router = Router();
 
@@ -25,10 +27,12 @@ router.use('/departments', departmentRoutes);
 router.use('/system', systemRoutes);
 router.use('/queue', queueRoutes);
 router.use('/appointments', appointmentRoutes);
+router.use('/notifications', notificationRoutes);
 router.use('/public/display', publicDisplayRoutes);
 router.use('/intelligence', intelligenceRoutes);
 router.use('/integrations/whatsapp', whatsappRoutes);
 router.use('/integrations/ivr', ivrRoutes);
 router.use('/automation', automationRoutes);
+router.use('/platform', platformRoutes);
 
 export default router;

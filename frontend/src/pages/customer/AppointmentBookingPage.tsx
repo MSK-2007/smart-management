@@ -15,11 +15,11 @@ import {
   AlertCircle,
   Loader2,
 } from 'lucide-react';
-import { Branch, Department, Service } from '@smart-queue/shared';
-
-interface CatalogBranch extends Branch {
-  organizations?: { id: string; name: string; code: string } | null;
-}
+import { Department, Service } from '@smart-queue/shared';
+import {
+  OrganizationBranchSelector,
+  PublicBranch,
+} from '../../components/customer/OrganizationBranchSelector.js';
 
 export function AppointmentBookingPage() {
   const { user } = useAuth();
@@ -27,19 +27,19 @@ export function AppointmentBookingPage() {
 
   const [step, setStep] = useState<number>(1);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-  const [isLoadingBranches, setIsLoadingBranches] = useState<boolean>(true);
   const [isLoadingDepts, setIsLoadingDepts] = useState<boolean>(false);
   const [isLoadingServices, setIsLoadingServices] = useState<boolean>(false);
   const [isLoadingSlots, setIsLoadingSlots] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [bookingResult, setBookingResult] = useState<any | null>(null);
 
-  const [branches, setBranches] = useState<CatalogBranch[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [availableSlots, setAvailableSlots] = useState<{ startTime: string; endTime: string; isAvailable: boolean }[]>([]);
 
-  const [selectedBranchId, setSelectedBranchId] = useState<string>('');
+  const [selectedOrgId, setSelectedOrgId] = useState<string>('');
+  const [selectedBranch, setSelectedBranch] = useState<PublicBranch | null>(null);
+  const selectedBranchId = selectedBranch?.id || '';
   const [selectedDeptId, setSelectedDeptId] = useState<string>('');
   const [selectedServiceId, setSelectedServiceId] = useState<string>('');
 
@@ -53,24 +53,6 @@ export function AppointmentBookingPage() {
   const [phone, setPhone] = useState<string>(user?.profile?.phone || '');
   const [email, setEmail] = useState<string>(user?.email || '');
   const [notes, setNotes] = useState<string>('');
-
-  useEffect(() => {
-    async function loadBranches() {
-      setIsLoadingBranches(true);
-      setError(null);
-      try {
-        const res = await api.get<CatalogBranch[]>('/branches');
-        if (res.success && res.data) {
-          setBranches(res.data.filter((b) => b.is_active));
-        }
-      } catch (err: any) {
-        setError(err?.message || 'Unable to load available branches.');
-      } finally {
-        setIsLoadingBranches(false);
-      }
-    }
-    loadBranches();
-  }, []);
 
   useEffect(() => {
     if (!selectedBranchId) {
@@ -125,11 +107,13 @@ export function AppointmentBookingPage() {
       setIsLoadingSlots(true);
       setError(null);
       try {
-        const res = await api.get<any[]>(
+        const res = await api.get<{ slots?: { startTime: string; endTime: string; isAvailable: boolean }[] } | any[]>(
           `/appointments/slots?branchId=${selectedBranchId}&serviceId=${selectedServiceId}&date=${appointmentDate}`
         );
         if (res.success && res.data) {
-          setAvailableSlots(res.data);
+          const list = Array.isArray(res.data) ? res.data : res.data.slots || [];
+          setAvailableSlots(list);
+          setSelectedSlotTime('');
         }
       } catch (err: any) {
         setError(err?.message || 'Unable to load time slots for the selected date.');
@@ -139,8 +123,6 @@ export function AppointmentBookingPage() {
     }
     loadSlots();
   }, [selectedBranchId, selectedServiceId, appointmentDate]);
-
-  const selectedBranch = branches.find((b) => b.id === selectedBranchId);
 
   const handleBook = async () => {
     if (!selectedBranchId || !selectedServiceId || !appointmentDate || !selectedSlotTime || !fullName.trim() || !phone.trim()) {
@@ -267,39 +249,24 @@ export function AppointmentBookingPage() {
           <CardContent className="pt-6 space-y-5">
             {step === 1 && (
               <>
-                {isLoadingBranches ? (
-                  <div className="flex items-center justify-center py-12 text-xs text-muted-foreground gap-2">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Loading branches...
-                  </div>
-                ) : branches.length === 0 ? (
-                  <div className="rounded-md border border-dashed border-border p-8 text-center space-y-2">
-                    <Building2 className="mx-auto h-7 w-7 text-muted-foreground" />
-                    <p className="text-sm font-medium text-foreground">No Active Branches Available</p>
-                    <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                      An administrator must configure an organization, branch, department, and service before appointments can be booked.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    <Select
-                      label="Branch Location"
-                      value={selectedBranchId}
-                      onChange={(e) => {
-                        setSelectedBranchId(e.target.value);
-                        setSelectedDeptId('');
-                        setSelectedServiceId('');
-                      }}
-                      options={[
-                        { label: 'Select a branch...', value: '' },
-                        ...branches.map((b) => ({
-                          label: `${b.name}${b.city ? ` — ${b.city}` : ''}`,
-                          value: b.id,
-                        })),
-                      ]}
-                    />
+                <div className="space-y-4">
+                  <OrganizationBranchSelector
+                    selectedOrgId={selectedOrgId}
+                    selectedBranchId={selectedBranchId}
+                    onSelectOrg={(org) => {
+                      setSelectedOrgId(org?.id || '');
+                      setSelectedBranch(null);
+                      setSelectedDeptId('');
+                      setSelectedServiceId('');
+                    }}
+                    onSelectBranch={(branch) => {
+                      setSelectedBranch(branch);
+                      setSelectedDeptId('');
+                      setSelectedServiceId('');
+                    }}
+                  />
 
-                    {selectedBranchId && (
+                  {selectedBranchId && (
                       isLoadingDepts ? (
                         <div className="text-xs text-muted-foreground">Loading departments...</div>
                       ) : (
@@ -337,7 +304,6 @@ export function AppointmentBookingPage() {
                       )
                     )}
                   </div>
-                )}
 
                 <div className="flex justify-end pt-2">
                   <Button

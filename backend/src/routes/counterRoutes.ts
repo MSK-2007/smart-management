@@ -37,5 +37,10 @@ router.patch(
   validate(updateCounterStatusSchema),
   (req, res, next) => counterController.updateStatus(req, res, next)
 );
+router.delete(
+  '/:id',
+  requireRole([UserRole.ADMIN, UserRole.BRANCH_MANAGER]),
+  (req, res, next) => counterController.remove(req, res, next)
+);
 
 export default router;

@@ -6,14 +6,20 @@ import { CustomerNavbar } from '../../components/layout/CustomerNavbar.js';
 import { Button } from '../../components/ui/Button.js';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/Card.js';
 import { Badge } from '../../components/ui/Badge.js';
+import { Modal } from '../../components/ui/Modal.js';
+import { Input } from '../../components/ui/Input.js';
+import { PageHeader } from '../../components/ui/PageHeader.js';
+import { Alert } from '../../components/ui/Alert.js';
+import { EmptyState } from '../../components/ui/EmptyState.js';
 import {
   Ticket,
   Calendar,
   Clock,
   ArrowRight,
   RefreshCw,
-  AlertCircle,
   XCircle,
+  CalendarClock,
+  Eye,
 } from 'lucide-react';
 import { Appointment, QueueTicketStatus, AppointmentStatus } from '@smart-queue/shared';
 
@@ -21,18 +27,42 @@ export function CustomerDashboardPage() {
   const { isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const [activeTicket, setActiveTicket] = useState<any | null>(null);
-  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [appointments, setAppointments] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+
+  const [detailAppt, setDetailAppt] = useState<any | null>(null);
+  const [rescheduleAppt, setRescheduleAppt] = useState<any | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState<string>('');
+  const [rescheduleSlots, setRescheduleSlots] = useState<{ startTime: string; endTime: string; isAvailable: boolean }[]>([]);
+  const [rescheduleTime, setRescheduleTime] = useState<string>('');
+  const [isLoadingSlots, setIsLoadingSlots] = useState<boolean>(false);
+  const [isSavingReschedule, setIsSavingReschedule] = useState<boolean>(false);
 
   const fetchCustomerData = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
       if (isAuthenticated) {
-        const apptRes = await api.get<Appointment[]>('/appointments/my');
+        const [apptRes, myTicketsRes] = await Promise.all([
+          api.get<Appointment[]>('/appointments/my'),
+          api.get<any[]>('/queue/my-tickets'),
+        ]);
         if (apptRes.success && apptRes.data) {
           setAppointments(apptRes.data);
+        }
+        if (myTicketsRes.success && Array.isArray(myTicketsRes.data)) {
+          const liveTicket = myTicketsRes.data.find(
+            (t) =>
+              t.status === QueueTicketStatus.WAITING ||
+              t.status === QueueTicketStatus.CALLED ||
+              t.status === QueueTicketStatus.SERVING
+          );
+          if (liveTicket) {
+            localStorage.setItem('sq_active_ticket_id', liveTicket.id);
+            setActiveTicket(liveTicket);
+            return;
+          }
         }
       } else {
         setAppointments([]);
@@ -58,6 +88,8 @@ export function CustomerDashboardPage() {
           localStorage.removeItem('sq_active_ticket_id');
           setActiveTicket(null);
         }
+      } else {
+        setActiveTicket(null);
       }
     } catch (err: any) {
       setError(err?.message || 'Failed to load your queue summary');
@@ -79,32 +111,80 @@ export function CustomerDashboardPage() {
     }
   };
 
+  const openRescheduleModal = async (appt: any) => {
+    setRescheduleAppt(appt);
+    setRescheduleDate(appt.appointment_date);
+    setRescheduleTime('');
+    setRescheduleSlots([]);
+    setIsLoadingSlots(true);
+    try {
+      const res = await api.get<{ slots?: { startTime: string; endTime: string; isAvailable: boolean }[] }>(
+        `/appointments/slots?branchId=${appt.branch_id}&serviceId=${appt.service_id}&date=${appt.appointment_date}`
+      );
+      if (res.success && res.data?.slots) {
+        setRescheduleSlots(res.data.slots);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Unable to load slots for rescheduling');
+    } finally {
+      setIsLoadingSlots(false);
+    }
+  };
+
+  const handleRescheduleDateChange = async (newDate: string) => {
+    setRescheduleDate(newDate);
+    setRescheduleTime('');
+    if (!rescheduleAppt || !newDate) return;
+    setIsLoadingSlots(true);
+    try {
+      const res = await api.get<{ slots?: { startTime: string; endTime: string; isAvailable: boolean }[] }>(
+        `/appointments/slots?branchId=${rescheduleAppt.branch_id}&serviceId=${rescheduleAppt.service_id}&date=${newDate}`
+      );
+      setRescheduleSlots(res.success && res.data?.slots ? res.data.slots : []);
+    } catch (err: any) {
+      setError(err?.message || 'Unable to load slots');
+    } finally {
+      setIsLoadingSlots(false);
+    }
+  };
+
+  const handleConfirmReschedule = async () => {
+    if (!rescheduleAppt || !rescheduleDate || !rescheduleTime) return;
+    setIsSavingReschedule(true);
+    setError(null);
+    try {
+      await api.patch(`/appointments/${rescheduleAppt.id}/reschedule`, {
+        appointmentDate: rescheduleDate,
+        startTime: rescheduleTime,
+        reason: 'Rescheduled by customer',
+      });
+      setRescheduleAppt(null);
+      await fetchCustomerData();
+    } catch (err: any) {
+      setError(err?.message || 'Unable to reschedule appointment');
+    } finally {
+      setIsSavingReschedule(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-background">
       <CustomerNavbar />
 
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight text-foreground">
-              Queue & Appointment Portal
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              Join a live service queue, schedule an appointment, or monitor your active token.
-            </p>
-          </div>
-          <Button variant="outline" size="sm" onClick={fetchCustomerData} disabled={isLoading}>
-            <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            Refresh
-          </Button>
-        </div>
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 space-y-6">
+        <PageHeader
+          eyebrow="Patient & Visitor Portal"
+          title="Queue & Appointment Portal"
+          description="Join a live service queue, schedule an appointment, or monitor your active token."
+          actions={
+            <Button variant="outline" size="sm" onClick={fetchCustomerData} disabled={isLoading}>
+              <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </Button>
+          }
+        />
 
-        {error && (
-          <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
+        {error && <Alert variant="error" message={error} onDismiss={() => setError(null)} />}
 
         {/* Primary Action Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -164,7 +244,7 @@ export function CustomerDashboardPage() {
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-primary">
                     Token
                   </div>
-                  <div className="text-2xl font-bold tabular-nums text-foreground">
+                  <div className="text-2xl font-bold font-mono-token text-foreground">
                     {activeTicket.ticket_number}
                   </div>
                 </div>
@@ -229,23 +309,25 @@ export function CustomerDashboardPage() {
                 Loading appointments...
               </div>
             ) : appointments.length === 0 ? (
-              <div className="rounded-md border border-dashed border-border py-10 text-center">
-                <p className="text-sm font-medium text-foreground">No appointments found</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {isAuthenticated
+              <EmptyState
+                icon={<Calendar className="h-5 w-5" />}
+                title="No appointments found"
+                description={
+                  isAuthenticated
                     ? 'You have no scheduled appointments yet.'
-                    : 'Sign in to view saved appointments, or book a walk-in token above.'}
-                </p>
-              </div>
+                    : 'Sign in to view saved appointments, or book a walk-in token above.'
+                }
+              />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead>
                     <tr className="border-b border-border text-xs font-medium text-muted-foreground">
                       <th className="pb-2.5 pr-4">Booking Code</th>
+                      <th className="pb-2.5 pr-4">Location & Service</th>
                       <th className="pb-2.5 pr-4">Date & Time</th>
                       <th className="pb-2.5 pr-4">Status</th>
-                      <th className="pb-2.5 text-right">Action</th>
+                      <th className="pb-2.5 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -254,8 +336,12 @@ export function CustomerDashboardPage() {
                         <td className="py-3 pr-4 font-mono font-medium text-foreground">
                           #{appt.id.slice(0, 8).toUpperCase()}
                         </td>
+                        <td className="py-3 pr-4">
+                          <div className="font-medium text-foreground">{appt.services?.name || 'Service'}</div>
+                          <div className="text-muted-foreground">{appt.branches?.name || 'Branch'}</div>
+                        </td>
                         <td className="py-3 pr-4 tabular-nums text-muted-foreground">
-                          {appt.appointment_date} · {appt.start_time}
+                          {appt.appointment_date} · {String(appt.start_time).slice(0, 5)}
                         </td>
                         <td className="py-3 pr-4">
                           <Badge
@@ -270,17 +356,35 @@ export function CustomerDashboardPage() {
                             {appt.status}
                           </Badge>
                         </td>
-                        <td className="py-3 text-right">
+                        <td className="py-3 text-right space-x-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setDetailAppt(appt)}
+                            title="View details"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </Button>
                           {appt.status === AppointmentStatus.CONFIRMED && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleCancelAppointment(appt.id)}
-                              className="text-destructive hover:text-destructive"
-                            >
-                              <XCircle className="mr-1 h-3.5 w-3.5" />
-                              Cancel
-                            </Button>
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => openRescheduleModal(appt)}
+                              >
+                                <CalendarClock className="mr-1 h-3.5 w-3.5" />
+                                Reschedule
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => handleCancelAppointment(appt.id)}
+                                className="text-destructive hover:text-destructive"
+                              >
+                                <XCircle className="mr-1 h-3.5 w-3.5" />
+                                Cancel
+                              </Button>
+                            </>
                           )}
                         </td>
                       </tr>
@@ -292,6 +396,82 @@ export function CustomerDashboardPage() {
           </CardContent>
         </Card>
       </main>
+
+      {/* Appointment Details Modal */}
+      <Modal
+        isOpen={Boolean(detailAppt)}
+        onClose={() => setDetailAppt(null)}
+        title={`Appointment #${detailAppt?.id?.slice(0, 8).toUpperCase() || ''}`}
+      >
+        {detailAppt && (
+          <div className="space-y-3 text-xs">
+            <div className="flex justify-between"><span className="text-muted-foreground">Status</span><Badge>{detailAppt.status}</Badge></div>
+            <div className="flex justify-between"><span className="text-muted-foreground">Organization</span><span className="font-medium">{detailAppt.organizations?.name || 'Organization'}</span></div>
+            <div className="flex justify-between"><span className="text-muted-foreground">Branch</span><span className="font-medium">{detailAppt.branches?.name}</span></div>
+            <div className="flex justify-between"><span className="text-muted-foreground">Department</span><span className="font-medium">{detailAppt.departments?.name || 'General'}</span></div>
+            <div className="flex justify-between"><span className="text-muted-foreground">Service</span><span className="font-medium">{detailAppt.services?.name}</span></div>
+            <div className="flex justify-between"><span className="text-muted-foreground">Date & Time</span><span className="font-medium tabular-nums">{detailAppt.appointment_date} · {String(detailAppt.start_time).slice(0, 5)}</span></div>
+            {detailAppt.notes && (
+              <div className="rounded bg-muted/40 p-2.5 text-muted-foreground">{detailAppt.notes}</div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Reschedule Modal */}
+      <Modal
+        isOpen={Boolean(rescheduleAppt)}
+        onClose={() => setRescheduleAppt(null)}
+        title="Reschedule Appointment"
+      >
+        <div className="space-y-4">
+          <Input
+            label="New Date"
+            type="date"
+            min={new Date().toISOString().split('T')[0]}
+            value={rescheduleDate}
+            onChange={(e) => handleRescheduleDateChange(e.target.value)}
+          />
+          {isLoadingSlots ? (
+            <div className="text-xs text-muted-foreground">Loading available slots...</div>
+          ) : rescheduleSlots.filter((s) => s.isAvailable).length === 0 ? (
+            <div className="text-xs text-muted-foreground">No available slots for this date.</div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2 max-h-48 overflow-y-auto">
+              {rescheduleSlots.map((slot) => (
+                <button
+                  key={slot.startTime}
+                  type="button"
+                  disabled={!slot.isAvailable}
+                  onClick={() => setRescheduleTime(slot.startTime)}
+                  className={`rounded border px-2.5 py-2 text-xs font-medium tabular-nums ${
+                    !slot.isAvailable
+                      ? 'opacity-40 cursor-not-allowed bg-muted'
+                      : rescheduleTime === slot.startTime
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border hover:bg-muted/60'
+                  }`}
+                >
+                  {slot.startTime}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" size="sm" onClick={() => setRescheduleAppt(null)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={!rescheduleTime}
+              isLoading={isSavingReschedule}
+              onClick={handleConfirmReschedule}
+            >
+              Save New Time
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

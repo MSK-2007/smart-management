@@ -10,20 +10,51 @@ export interface RegisterDTO {
   lastName: string;
   phone?: string | null;
   organizationName?: string;
+  organizationType?: string;
+  website?: string | null;
+  branchName?: string;
+  branchAddress?: string;
+  branchCity?: string;
+  branchState?: string;
+  branchPostalCode?: string;
   role?: UserRole;
 }
 
 export class AuthService {
   /**
    * Registers a new user with Supabase Auth, initializes profile,
-   * and optionally provisions an organization with admin rights.
+   * and optionally provisions an organization, initial branch, and admin rights.
    */
   async register(dto: RegisterDTO, clientIp?: string, userAgent?: string) {
     const supabase = getSupabaseAdmin();
+    const cleanEmail = dto.email.trim().toLowerCase();
+    const cleanOrgName = dto.organizationName?.trim();
+
+    // 0a. Prevent duplicate account email before creating Auth user
+    const { data: existingProfile } = await supabase
+      .from('profiles')
+      .select('id')
+      .ilike('email', cleanEmail)
+      .maybeSingle();
+    if (existingProfile) {
+      throw new AppError('An account with this email address already exists.', 409);
+    }
+
+    // 0b. Prevent duplicate organization name before creating Auth user
+    if (cleanOrgName) {
+      const { data: existingOrg } = await supabase
+        .from('organizations')
+        .select('id')
+        .ilike('name', cleanOrgName)
+        .maybeSingle();
+      if (existingOrg) {
+        throw new AppError(`An organization named "${cleanOrgName}" is already registered.`, 409);
+      }
+    }
 
     // 1. Create auth user in Supabase
     const { data: authData, error: authError } = await supabase.auth.admin.createUser({
-      email: dto.email,
+      email: cleanEmail,
       password: dto.password,
       email_confirm: true, // Auto-confirm in managed admin provisioning
       user_metadata: {
@@ -38,14 +69,14 @@ export class AuthService {
 
     const userId = authData.user.id;
     // Public registration only grants ADMIN when provisioning a new organization; otherwise strictly CUSTOMER
-    const assignedRole = dto.organizationName?.trim() ? UserRole.ADMIN : UserRole.CUSTOMER;
+    const assignedRole = cleanOrgName ? UserRole.ADMIN : UserRole.CUSTOMER;
 
     // 2. Insert into profiles table
     const { data: profile, error: profileError } = await supabase
       .from('profiles')
       .insert({
         id: userId,
-        email: dto.email,
+        email: cleanEmail,
         first_name: dto.firstName,
         last_name: dto.lastName,
         phone: dto.phone || null,
@@ -56,36 +87,100 @@ export class AuthService {
       .single();
 
     if (profileError || !profile) {
-      // Rollback auth user
       await supabase.auth.admin.deleteUser(userId);
       throw new AppError(`Profile creation failed: ${profileError?.message}`, 500);
     }
 
     let organization = null;
+    let initialBranch = null;
 
-    // 3. If organizationName is supplied, create organization and member
-    if (dto.organizationName) {
-      const slug = dto.organizationName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-      const code = dto.organizationName.substring(0, 4).toUpperCase();
+    // 3. If organizationName is supplied, create organization, member, metadata setting, and initial branch
+    if (cleanOrgName) {
+      const slug = cleanOrgName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'org';
+      const codePrefix = cleanOrgName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'ORG';
 
       const { data: orgData, error: orgError } = await supabase
         .from('organizations')
         .insert({
-          name: dto.organizationName,
+          name: cleanOrgName,
           slug: `${slug}-${Math.floor(1000 + Math.random() * 9000)}`,
-          code: `${code}${Math.floor(10 + Math.random() * 90)}`,
+          code: `${codePrefix}${Math.floor(10 + Math.random() * 90)}`,
+          website: dto.website?.trim() || null,
           is_active: true,
         })
         .select()
         .single();
 
-      if (!orgError && orgData) {
-        organization = orgData;
-        await supabase.from('organization_members').insert({
+      if (orgError || !orgData) {
+        await supabase.from('profiles').delete().eq('id', userId);
+        await supabase.auth.admin.deleteUser(userId);
+        throw new AppError(`Organization provisioning failed: ${orgError?.message || 'Unknown error'}`, 500);
+      }
+
+      organization = orgData;
+      const { error: memberError } = await supabase.from('organization_members').insert({
+        organization_id: orgData.id,
+        user_id: userId,
+        role: UserRole.ADMIN,
+        is_primary: true,
+      });
+
+      if (memberError) {
+        await supabase.from('organizations').delete().eq('id', orgData.id);
+        await supabase.from('profiles').delete().eq('id', userId);
+        await supabase.auth.admin.deleteUser(userId);
+        throw new AppError(`Organization membership failed: ${memberError.message}`, 500);
+      }
+
+      if (dto.organizationType) {
+        await supabase.from('system_settings').insert({
           organization_id: orgData.id,
-          user_id: userId,
-          role: UserRole.ADMIN,
-          is_primary: true,
+          key: 'organization_profile',
+          value: {
+            organization_type: dto.organizationType,
+            contact_phone: dto.phone || null,
+          },
+          description: 'Organization onboarding metadata',
+          is_public: false,
+        });
+      }
+
+      if (dto.branchName?.trim()) {
+        const bName = dto.branchName.trim();
+        const bCode = bName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'MAIN';
+        const { data: branchData, error: branchErr } = await supabase
+          .from('branches')
+          .insert({
+            organization_id: orgData.id,
+            name: bName,
+            code: `${bCode}${Math.floor(10 + Math.random() * 90)}`,
+            address_line1: dto.branchAddress?.trim() || 'Primary Campus',
+            city: dto.branchCity?.trim() || 'City',
+            state: dto.branchState?.trim() || 'State',
+            postal_code: dto.branchPostalCode?.trim() || '000000',
+            country: 'India',
+            phone: dto.phone || null,
+            email: cleanEmail,
+            is_active: true,
+          })
+          .select()
+          .single();
+
+        if (branchErr || !branchData) {
+          await supabase.from('organizations').delete().eq('id', orgData.id);
+          await supabase.from('profiles').delete().eq('id', userId);
+          await supabase.auth.admin.deleteUser(userId);
+          throw new AppError(`Initial branch provisioning failed: ${branchErr?.message || 'Unknown error'}`, 500);
+        }
+
+        initialBranch = branchData;
+        await supabase.from('branch_settings').insert({
+          branch_id: branchData.id,
+          timezone: 'Asia/Kolkata',
+          max_capacity: 250,
+          allow_walkins: true,
+          allow_appointments: true,
+          no_show_timeout_minutes: 15,
         });
       }
     }
@@ -99,18 +194,19 @@ export class AuthService {
       entityId: userId,
       ipAddress: clientIp,
       userAgent,
-      newValues: { email: dto.email, role: assignedRole },
+      newValues: { email: cleanEmail, role: assignedRole, organizationType: dto.organizationType || null },
     });
 
     return {
       user: {
         id: userId,
-        email: dto.email,
+        email: cleanEmail,
         firstName: dto.firstName,
         lastName: dto.lastName,
         role: assignedRole,
       },
       organization,
+      branch: initialBranch,
     };
   }
 

@@ -14,12 +14,28 @@ export interface AuthUser {
   profile?: Profile | null;
 }
 
+export interface RegisterPayload {
+  email: string;
+  password: string;
+  firstName: string;
+  lastName: string;
+  phone?: string | null;
+  organizationName?: string;
+  organizationType?: 'HOSPITAL' | 'CLINIC' | 'BANK' | 'GOVERNMENT' | 'RETAIL' | 'OTHER';
+  website?: string | null;
+  branchName?: string;
+  branchAddress?: string;
+  branchCity?: string;
+  branchState?: string;
+  branchPostalCode?: string;
+}
+
 interface AuthContextType {
   user: AuthUser | null;
   isLoading: boolean;
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<AuthUser | null>;
-  register: (payload: { email: string; password: string; firstName: string; lastName: string; organizationName?: string }) => Promise<AuthUser | null>;
+  register: (payload: RegisterPayload) => Promise<AuthUser | null>;
   logout: () => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -55,6 +71,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       return null;
     } catch {
+      // Clear expired or invalid local Supabase session
+      await supabase.auth.signOut().catch(() => {});
       setUser(null);
       return null;
     } finally {
@@ -101,7 +119,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const register = async (payload: { email: string; password: string; firstName: string; lastName: string; organizationName?: string }): Promise<AuthUser | null> => {
+  const register = async (payload: RegisterPayload): Promise<AuthUser | null> => {
     setIsLoading(true);
     try {
       const response = await api.post<any>('/auth/register', payload);
@@ -126,7 +144,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const requestPasswordReset = async (email: string) => {
-    const { error } = await supabase.auth.resetPasswordForEmail(email);
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/login`,
+    });
     if (error) throw error;
   };
 

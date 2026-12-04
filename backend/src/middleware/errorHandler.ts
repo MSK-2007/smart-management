@@ -19,8 +19,11 @@ export function errorHandler(
   res: Response,
   _next: NextFunction
 ): void {
-  const statusCode = err instanceof AppError ? err.statusCode : 500;
-  const message = err.message || 'Internal Server Error';
+  const isZod = err?.name === 'ZodError' && Array.isArray((err as any).issues);
+  const statusCode = err instanceof AppError ? err.statusCode : isZod ? 400 : 500;
+  const message = isZod
+    ? (err as any).issues.map((i: any) => i.message).join('; ')
+    : err.message || 'Internal Server Error';
 
   console.error(`[ERROR] ${statusCode} - ${message}`);
   if (statusCode === 500 && err.stack) {
@@ -30,7 +33,7 @@ export function errorHandler(
   res.status(statusCode).json({
     success: false,
     error: message,
-    details: err instanceof AppError ? err.details : undefined,
+    details: err instanceof AppError ? err.details : isZod ? (err as any).issues : undefined,
     stack: env.NODE_ENV === 'development' ? err.stack : undefined,
   });
 }

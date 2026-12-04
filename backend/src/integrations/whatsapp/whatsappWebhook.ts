@@ -100,17 +100,54 @@ export class WhatsAppWebhookHandler {
                 if (statusObj.status === 'failed') mappedStatus = NotificationStatus.FAILED;
 
                 try {
-                  await supabaseAdmin
-                    .from('notifications')
-                    .update({ status: mappedStatus })
-                    .filter(
-                      'id',
-                      'in',
-                      `(SELECT notification_id FROM notification_logs WHERE response_payload->'messages'->0->>'id' = '${statusObj.id}')`
+                  const { data: matchedLogs, error: logLookupError } = await supabaseAdmin
+                    .from('notification_logs')
+                    .select('notification_id')
+                    .contains('response_payload', { messages: [{ id: statusObj.id }] });
+
+                  if (logLookupError) {
+                    logger.warn(`[WhatsApp Status Update]: Failed looking up notification_logs for ${statusObj.id}: ${logLookupError.message}`);
+                  } else if (matchedLogs && matchedLogs.length > 0) {
+                    const notificationIds = Array.from(
+                      new Set(matchedLogs.map((row: { notification_id: string }) => row.notification_id).filter(Boolean))
                     );
-                } catch {
-                  logger.debug('[WhatsApp Status Update]: Could not update DB for message id', statusObj.id);
+
+                    if (notificationIds.length > 0) {
+                      const { error: updateErr } = await supabaseAdmin
+                        .from('notifications')
+                        .update({
+                          status: mappedStatus,
+                          updated_at: new Date().toISOString(),
+                        })
+                        .in('id', notificationIds);
+
+                      if (updateErr) {
+                        logger.warn(`[WhatsApp Status Update]: Failed updating notifications for ${statusObj.id}: ${updateErr.message}`);
+                      } else {
+                        for (const notifId of notificationIds) {
+                          await supabaseAdmin.from('notification_logs').insert({
+                            notification_id: notifId,
+                            channel: 'WHATSAPP',
+                            status: mappedStatus,
+                            response_payload: statusObj as unknown as Record<string, unknown>,
+                            error_message:
+                              statusObj.status === 'failed'
+                                ? statusObj.errors?.[0]?.title || statusObj.errors?.[0]?.message || 'Delivery failed'
+                                : null,
+                          });
+                        }
+                      }
+                    }
+                  }
+                } catch (err) {
+                  logger.debug('[WhatsApp Status Update]: Could not update DB for message id', statusObj.id, err);
                 }
+              }
+            }
+
+            if (value && value.messages) {
+              for (const inboundMsg of value.messages) {
+                logger.info(`[WhatsApp Webhook Inbound] Received ${inboundMsg.type} message (${inboundMsg.id})`);
               }
             }
           }

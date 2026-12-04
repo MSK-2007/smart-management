@@ -5,6 +5,48 @@ import { whatsappWebhookHandler } from '../integrations/whatsapp/whatsappWebhook
 import { whatsappSimulatorSendSchema, updateIntegrationSettingSchema } from '@smart-queue/shared';
 import { supabaseAdmin } from '../config/supabase.js';
 
+interface AuthRequestUser {
+  id?: string;
+  role?: string;
+  organization_id?: string;
+}
+
+const SENSITIVE_CONFIG_KEYS = new Set([
+  'access_token',
+  'api_token',
+  'auth_token',
+  'secret',
+  'app_secret',
+  'verify_token',
+  'token',
+]);
+
+function redactConfigSecrets(config: unknown): Record<string, unknown> {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    return {};
+  }
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(config as Record<string, unknown>)) {
+    if (SENSITIVE_CONFIG_KEYS.has(key.toLowerCase())) {
+      sanitized[key] = value ? '***REDACTED***' : '';
+    } else {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
+}
+
+function resolveAuthorizedOrgId(req: Request, requestedOrgId?: string): { orgId?: string; forbidden: boolean } {
+  const user = (req as unknown as { user?: AuthRequestUser }).user;
+  if (user?.organization_id && user.role !== 'SUPER_ADMIN') {
+    if (requestedOrgId && requestedOrgId !== user.organization_id) {
+      return { forbidden: true };
+    }
+    return { orgId: user.organization_id, forbidden: false };
+  }
+  return { orgId: requestedOrgId || user?.organization_id, forbidden: false };
+}
+
 export class WhatsAppController {
   public async getTemplates(req: Request, res: Response): Promise<void> {
     const templates = Object.values(WHATSAPP_TEMPLATES).map((t) => ({
@@ -48,8 +90,17 @@ export class WhatsAppController {
       return;
     }
 
+    const { orgId, forbidden } = resolveAuthorizedOrgId(req, organizationId);
+    if (forbidden) {
+      res.status(403).json({ success: false, error: 'Forbidden: cannot send WhatsApp messages for another organization' });
+      return;
+    }
+    if (!orgId) {
+      res.status(400).json({ success: false, error: 'Organization ID is required' });
+      return;
+    }
+
     try {
-      const orgId = organizationId || (req as unknown as { user?: { organization_id?: string } }).user?.organization_id;
       const result = await whatsappService.sendTemplateMessage(
         orgId,
         customerId,
@@ -65,7 +116,11 @@ export class WhatsAppController {
   }
 
   public async getSettings(req: Request, res: Response): Promise<void> {
-    const orgId = (req as unknown as { user?: { organization_id?: string } }).user?.organization_id || req.query.organizationId as string;
+    const { orgId, forbidden } = resolveAuthorizedOrgId(req, req.query.organizationId as string | undefined);
+    if (forbidden) {
+      res.status(403).json({ success: false, error: 'Forbidden: cannot access another organization settings' });
+      return;
+    }
     if (!orgId) {
       res.status(400).json({ success: false, error: 'Organization ID is required' });
       return;
@@ -85,18 +140,24 @@ export class WhatsAppController {
 
     res.json({
       success: true,
-      data: data || {
-        organization_id: orgId,
-        channel: 'WHATSAPP',
-        is_enabled: false,
-        is_sandbox: true,
-        config: {},
-      },
+      data: data
+        ? { ...data, config: redactConfigSecrets(data.config) }
+        : {
+            organization_id: orgId,
+            channel: 'WHATSAPP',
+            is_enabled: false,
+            is_sandbox: true,
+            config: {},
+          },
     });
   }
 
   public async updateSettings(req: Request, res: Response): Promise<void> {
-    const orgId = (req as unknown as { user?: { organization_id?: string } }).user?.organization_id || req.body.organizationId;
+    const { orgId, forbidden } = resolveAuthorizedOrgId(req, req.body.organizationId as string | undefined);
+    if (forbidden) {
+      res.status(403).json({ success: false, error: 'Forbidden: cannot modify another organization settings' });
+      return;
+    }
     if (!orgId) {
       res.status(400).json({ success: false, error: 'Organization ID is required' });
       return;
@@ -131,7 +192,7 @@ export class WhatsAppController {
       return;
     }
 
-    res.json({ success: true, data });
+    res.json({ success: true, data: { ...data, config: redactConfigSecrets(data.config) } });
   }
 
   public verifyWebhook(req: Request, res: Response): void {
