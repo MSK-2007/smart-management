@@ -92,7 +92,7 @@ export function DashboardOverviewPage() {
       if (effectiveBranchParam) params.set('branchId', effectiveBranchParam);
 
       const [healthRes, metricsRes] = await Promise.all([
-        api.get<any>('/system/health'),
+        api.get<any>('/system/health').catch(() => ({ database: 'degraded' })),
         api.get<DashboardMetricsData>(`/system/dashboard-metrics?${params.toString()}`),
       ]);
 
@@ -201,9 +201,14 @@ export function DashboardOverviewPage() {
       </div>
 
       {(scopeError || metricsError) && (
-        <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
-          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-          <span>{metricsError || scopeError}</span>
+        <div className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{metricsError || scopeError}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={loadMetrics}>
+            Retry
+          </Button>
         </div>
       )}
 

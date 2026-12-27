@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.js';
 import { api } from '../../lib/api.js';
+import { supabase } from '../../lib/supabase.js';
 import { CustomerNavbar } from '../../components/layout/CustomerNavbar.js';
 import { Button } from '../../components/ui/Button.js';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/Card.js';
@@ -100,7 +101,36 @@ export function CustomerDashboardPage() {
 
   useEffect(() => {
     fetchCustomerData();
-  }, [fetchCustomerData]);
+
+    const onAppointmentUpdated = () => fetchCustomerData();
+    const onFocus = () => fetchCustomerData();
+    window.addEventListener('sq:appointment-updated', onAppointmentUpdated);
+    window.addEventListener('focus', onFocus);
+
+    if (!isAuthenticated) {
+      return () => {
+        window.removeEventListener('sq:appointment-updated', onAppointmentUpdated);
+        window.removeEventListener('focus', onFocus);
+      };
+    }
+
+    const channel = supabase
+      .channel('customer_appointments_live')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'appointments' },
+        () => {
+          fetchCustomerData();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      window.removeEventListener('sq:appointment-updated', onAppointmentUpdated);
+      window.removeEventListener('focus', onFocus);
+      supabase.removeChannel(channel);
+    };
+  }, [fetchCustomerData, isAuthenticated]);
 
   const handleCancelAppointment = async (appointmentId: string) => {
     try {

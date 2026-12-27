@@ -10,7 +10,7 @@ interface ProtectedRouteProps {
 }
 
 export function ProtectedRoute({ allowedRoles }: ProtectedRouteProps) {
-  const { user, isAuthenticated, isLoading, hasRole } = useAuth();
+  const { user, isAuthenticated, isLoading, unverifiedEmail, hasRole } = useAuth();
 
   if (isLoading) {
     return (
@@ -23,6 +23,10 @@ export function ProtectedRoute({ allowedRoles }: ProtectedRouteProps) {
         </div>
       </div>
     );
+  }
+
+  if (unverifiedEmail) {
+    return <Navigate to={`/verify-email?email=${encodeURIComponent(unverifiedEmail)}`} replace />;
   }
 
   if (!isAuthenticated) {

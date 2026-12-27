@@ -33,6 +33,13 @@ export async function authenticate(
       throw new AppError('Unauthorized: Invalid or expired token', 401);
     }
 
+    if (!authData.user.email_confirmed_at) {
+      throw new AppError(
+        'Email verification required. Please verify your email address before continuing.',
+        403
+      );
+    }
+
     const userId = authData.user.id;
 
     // Fetch verified profile from database (NEVER trust frontend claims)

@@ -55,6 +55,14 @@ export function AppointmentBookingPage() {
   const [notes, setNotes] = useState<string>('');
 
   useEffect(() => {
+    if (!user) return;
+    const derivedName = `${user.profile?.first_name || ''} ${user.profile?.last_name || ''}`.trim();
+    if (derivedName && !fullName) setFullName(derivedName);
+    if (user.profile?.phone && !phone) setPhone(user.profile.phone);
+    if (user.email && !email) setEmail(user.email);
+  }, [user, fullName, phone, email]);
+
+  useEffect(() => {
     if (!selectedBranchId) {
       setDepartments([]);
       setSelectedDeptId('');
@@ -125,6 +133,7 @@ export function AppointmentBookingPage() {
   }, [selectedBranchId, selectedServiceId, appointmentDate]);
 
   const handleBook = async () => {
+    if (isSubmitting) return;
     if (!selectedBranchId || !selectedServiceId || !appointmentDate || !selectedSlotTime || !fullName.trim() || !phone.trim()) {
       setError('Please complete all required appointment fields.');
       return;
@@ -148,6 +157,7 @@ export function AppointmentBookingPage() {
 
       if (res.success && res.data) {
         setBookingResult(res.data);
+        window.dispatchEvent(new CustomEvent('sq:appointment-updated'));
       }
     } catch (err: any) {
       setError(err?.message || 'Failed to book appointment.');
@@ -183,9 +193,14 @@ export function AppointmentBookingPage() {
                   {bookingResult.appointment_date} at {bookingResult.start_time}
                 </div>
               </div>
-              <Button size="sm" onClick={() => navigate('/customer')} className="w-full">
-                Return to Customer Portal
-              </Button>
+              <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                <Button size="sm" onClick={() => navigate('/customer')} className="w-full">
+                  View in Customer Portal
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => navigate('/')} className="w-full">
+                  Go to Home Page
+                </Button>
+              </div>
             </CardContent>
           </Card>
         </main>

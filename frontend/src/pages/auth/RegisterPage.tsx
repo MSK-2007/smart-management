@@ -89,9 +89,15 @@ export function RegisterPage() {
               password: formData.password,
             };
 
-      const authedUser = await register(payload);
-      setSuccessMsg('Account created successfully. Redirecting...');
+      const result = await register(payload);
+      if (result.needsEmailVerification) {
+        setSuccessMsg(`Verification email sent to ${result.email}. Redirecting...`);
+        navigate(`/verify-email?email=${encodeURIComponent(result.email)}`, { replace: true });
+        return;
+      }
 
+      setSuccessMsg('Account created successfully. Redirecting...');
+      const authedUser = result.user;
       if (authedUser?.role === UserRole.CUSTOMER) {
         navigate('/customer', { replace: true });
       } else {

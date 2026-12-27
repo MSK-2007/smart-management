@@ -53,6 +53,24 @@ export class AuthController {
     }
   }
 
+  async syncProfile(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        res.status(401).json({ success: false, error: 'Unauthorized: Missing token' });
+        return;
+      }
+      const token = authHeader.split(' ')[1];
+      const result = await authService.syncVerifiedUserProfile(token);
+      res.status(200).json({
+        success: true,
+        data: result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async updateProfile(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       if (!req.user) {

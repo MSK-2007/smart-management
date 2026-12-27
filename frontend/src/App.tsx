@@ -10,6 +10,8 @@ import { UserRole } from '@smart-queue/shared';
 import { LoginPage } from './pages/auth/LoginPage.js';
 import { RegisterPage } from './pages/auth/RegisterPage.js';
 import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage.js';
+import { VerifyEmailPage } from './pages/auth/VerifyEmailPage.js';
+import { AuthCallbackPage } from './pages/auth/AuthCallbackPage.js';
 
 // Admin & Staff Pages
 import { DashboardOverviewPage } from './pages/dashboard/DashboardOverviewPage.js';
@@ -60,6 +62,8 @@ export function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/verify-email" element={<VerifyEmailPage />} />
+            <Route path="/auth/callback" element={<AuthCallbackPage />} />
 
             {/* Public Digital TV Display (No Auth Required) */}
             <Route path="/display/:branchId" element={<PublicQueueDisplayPage />} />

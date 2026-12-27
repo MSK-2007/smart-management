@@ -1,15 +1,17 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
   ArrowRight,
   Building2,
+  Calendar,
   CalendarClock,
   CheckCircle2,
   Clock,
   LayoutDashboard,
   MessageSquare,
   Monitor,
+  RefreshCw,
   ShieldCheck,
   Ticket,
   Users,
@@ -17,13 +19,83 @@ import {
   Moon,
 } from 'lucide-react';
 import { Button } from '../components/ui/Button.js';
+import { Badge } from '../components/ui/Badge.js';
+import { Alert } from '../components/ui/Alert.js';
+import { EmptyState } from '../components/ui/EmptyState.js';
 import { useTheme } from '../context/ThemeContext.js';
 import { useAuth } from '../context/AuthContext.js';
-import { UserRole } from '@smart-queue/shared';
+import { api } from '../lib/api.js';
+import { supabase } from '../lib/supabase.js';
+import { AppointmentStatus, UserRole } from '@smart-queue/shared';
+
+interface HomeAppointment {
+  id: string;
+  appointment_date: string;
+  start_time: string;
+  status: string;
+  services?: { name?: string } | null;
+  branches?: { name?: string } | null;
+}
 
 export function LandingPage() {
   const { theme, toggleTheme } = useTheme();
   const { user, isAuthenticated } = useAuth();
+  const [appointments, setAppointments] = useState<HomeAppointment[]>([]);
+  const [isLoadingAppts, setIsLoadingAppts] = useState(false);
+  const [apptError, setApptError] = useState<string | null>(null);
+
+  const isCustomer = isAuthenticated && user?.role === UserRole.CUSTOMER;
+
+  const loadUpcomingAppointments = useCallback(async () => {
+    if (!isCustomer) {
+      setAppointments([]);
+      return;
+    }
+    setIsLoadingAppts(true);
+    setApptError(null);
+    try {
+      const res = await api.get<HomeAppointment[]>('/appointments/my');
+      if (res.success && Array.isArray(res.data)) {
+        const upcoming = res.data.filter(
+          (a) =>
+            a.status === AppointmentStatus.CONFIRMED ||
+            a.status === AppointmentStatus.CHECKED_IN
+        );
+        setAppointments(upcoming);
+      }
+    } catch (err: any) {
+      setApptError(err?.message || 'Unable to load your upcoming appointments.');
+    } finally {
+      setIsLoadingAppts(false);
+    }
+  }, [isCustomer]);
+
+  useEffect(() => {
+    loadUpcomingAppointments();
+
+    if (!isCustomer) return;
+
+    const onUpdate = () => loadUpcomingAppointments();
+    window.addEventListener('sq:appointment-updated', onUpdate);
+    window.addEventListener('focus', onUpdate);
+
+    const channel = supabase
+      .channel('home_appointments_live')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'appointments' },
+        () => {
+          loadUpcomingAppointments();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      window.removeEventListener('sq:appointment-updated', onUpdate);
+      window.removeEventListener('focus', onUpdate);
+      supabase.removeChannel(channel);
+    };
+  }, [isCustomer, loadUpcomingAppointments]);
 
   const portalHref = !isAuthenticated
     ? '/customer'
@@ -225,6 +297,94 @@ export function LandingPage() {
             </div>
           </div>
         </section>
+
+        {/* Upcoming Appointments for Authenticated Customers */}
+        {isCustomer && (
+          <section className="mx-auto max-w-7xl px-4 pt-10 sm:px-6 lg:px-8">
+            <div className="rounded-lg border border-border bg-card p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-border pb-3">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
+                    Your Schedule
+                  </p>
+                  <h2 className="text-base font-semibold text-foreground">
+                    Upcoming Appointments
+                  </h2>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={loadUpcomingAppointments}
+                    disabled={isLoadingAppts}
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isLoadingAppts ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </Button>
+                  <Link to="/customer/book-appointment">
+                    <Button size="sm">Book Appointment</Button>
+                  </Link>
+                  <Link to="/customer">
+                    <Button variant="ghost" size="sm">
+                      Full History
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </Link>
+                </div>
+              </div>
+
+              {apptError && <Alert variant="error" message={apptError} />}
+
+              {isLoadingAppts && appointments.length === 0 ? (
+                <div className="py-6 text-center text-xs text-muted-foreground">
+                  Loading your upcoming appointments...
+                </div>
+              ) : appointments.length === 0 ? (
+                <EmptyState
+                  icon={<Calendar className="h-5 w-5" />}
+                  title="No upcoming appointments"
+                  description="Schedule a visit to reserve a dedicated time slot at your preferred branch."
+                  action={
+                    <Link to="/customer/book-appointment">
+                      <Button size="sm">Schedule an Appointment</Button>
+                    </Link>
+                  }
+                />
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {appointments.map((appt) => (
+                    <div
+                      key={appt.id}
+                      className="rounded-md border border-border bg-background p-3.5 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground truncate">
+                          {appt.services?.name || 'Service'}
+                        </span>
+                        <Badge
+                          variant={
+                            appt.status === AppointmentStatus.CHECKED_IN ? 'success' : 'default'
+                          }
+                        >
+                          {appt.status}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-muted-foreground truncate">
+                        {appt.branches?.name || 'Branch'}
+                      </p>
+                      <div className="flex items-center gap-2 text-xs font-medium text-foreground tabular-nums pt-1 border-t border-border">
+                        <CalendarClock className="h-3.5 w-3.5 text-primary shrink-0" />
+                        <span>
+                          {appt.appointment_date} · {String(appt.start_time).slice(0, 5)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
 
         {/* Role-Based Entry Points */}
         <section className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">

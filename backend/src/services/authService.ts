@@ -327,6 +327,157 @@ export class AuthService {
 
     return updated;
   }
+
+  /**
+   * Idempotently initializes profile (and optional pending organization) for a verified Supabase Auth user.
+   * Never creates duplicate profiles and never overwrites existing admin/staff roles.
+   */
+  async syncVerifiedUserProfile(token: string) {
+    const supabase = getSupabaseAdmin();
+    const { data: authData, error: authError } = await supabase.auth.getUser(token);
+    if (authError || !authData?.user) {
+      throw new AppError('Unauthorized: Invalid or expired token', 401);
+    }
+
+    if (!authData.user.email_confirmed_at) {
+      throw new AppError(
+        'Email verification required. Please verify your email address before continuing.',
+        403
+      );
+    }
+
+    const userId = authData.user.id;
+    const cleanEmail = (authData.user.email || '').trim().toLowerCase();
+
+    // Never overwrite existing profile or role
+    const { data: existingProfile } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (existingProfile) {
+      return { profile: existingProfile, created: false };
+    }
+
+    const metadata = authData.user.user_metadata || {};
+    const firstName =
+      typeof metadata.first_name === 'string' && metadata.first_name.trim()
+        ? metadata.first_name.trim()
+        : 'User';
+    const lastName =
+      typeof metadata.last_name === 'string' && metadata.last_name.trim()
+        ? metadata.last_name.trim()
+        : '';
+    const phone = typeof metadata.phone === 'string' && metadata.phone.trim() ? metadata.phone.trim() : null;
+    const pendingOrg =
+      metadata.pending_org && typeof metadata.pending_org === 'object'
+        ? (metadata.pending_org as Record<string, unknown>)
+        : null;
+    const pendingOrgName =
+      typeof pendingOrg?.organizationName === 'string' ? pendingOrg.organizationName.trim() : '';
+
+    const assignedRole = pendingOrgName ? UserRole.ADMIN : UserRole.CUSTOMER;
+
+    const { data: profile, error: profileError } = await supabase
+      .from('profiles')
+      .insert({
+        id: userId,
+        email: cleanEmail,
+        first_name: firstName,
+        last_name: lastName,
+        phone,
+        role: assignedRole,
+        is_active: true,
+      })
+      .select()
+      .single();
+
+    if (profileError || !profile) {
+      // Handle concurrent call race safely
+      const { data: raceProfile } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', userId)
+        .maybeSingle();
+      if (raceProfile) {
+        return { profile: raceProfile, created: false };
+      }
+      throw new AppError(`Profile sync failed: ${profileError?.message}`, 500);
+    }
+
+    if (pendingOrgName) {
+      const slugBase =
+        pendingOrgName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'org';
+      const codePrefix = pendingOrgName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'ORG';
+
+      const { data: orgData, error: orgError } = await supabase
+        .from('organizations')
+        .insert({
+          name: pendingOrgName,
+          slug: `${slugBase}-${Math.floor(1000 + Math.random() * 9000)}`,
+          code: `${codePrefix}${Math.floor(10 + Math.random() * 90)}`,
+          website: typeof pendingOrg?.website === 'string' ? pendingOrg.website.trim() || null : null,
+          is_active: true,
+        })
+        .select()
+        .single();
+
+      if (!orgError && orgData) {
+        await supabase.from('organization_members').insert({
+          organization_id: orgData.id,
+          user_id: userId,
+          role: UserRole.ADMIN,
+          is_primary: true,
+        });
+
+        const branchName =
+          typeof pendingOrg?.branchName === 'string' && pendingOrg.branchName.trim()
+            ? pendingOrg.branchName.trim()
+            : 'Main Branch';
+        const branchCode = `${codePrefix}01`;
+
+        const { data: branchData } = await supabase
+          .from('branches')
+          .insert({
+            organization_id: orgData.id,
+            name: branchName,
+            code: branchCode,
+            address_line1:
+              typeof pendingOrg?.branchAddress === 'string' && pendingOrg.branchAddress.trim()
+                ? pendingOrg.branchAddress.trim()
+                : 'Main Campus',
+            city:
+              typeof pendingOrg?.branchCity === 'string' && pendingOrg.branchCity.trim()
+                ? pendingOrg.branchCity.trim()
+                : 'Bengaluru',
+            state:
+              typeof pendingOrg?.branchState === 'string' && pendingOrg.branchState.trim()
+                ? pendingOrg.branchState.trim()
+                : 'Karnataka',
+            postal_code:
+              typeof pendingOrg?.branchPostalCode === 'string' && pendingOrg.branchPostalCode.trim()
+                ? pendingOrg.branchPostalCode.trim()
+                : '560001',
+            is_active: true,
+          })
+          .select()
+          .single();
+
+        if (branchData) {
+          await supabase.from('branch_settings').insert({
+            branch_id: branchData.id,
+            allow_appointments: true,
+            allow_walk_ins: true,
+            timezone: 'Asia/Kolkata',
+            default_slot_capacity: 4,
+          });
+        }
+      }
+    }
+
+    return { profile, created: true };
+  }
 }
 
 export const authService = new AuthService();

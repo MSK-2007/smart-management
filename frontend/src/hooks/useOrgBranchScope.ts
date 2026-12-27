@@ -13,7 +13,10 @@ export function useOrgBranchScope() {
   const [scopeError, setScopeError] = useState<string | null>(null);
 
   const loadOrganizations = useCallback(async () => {
-    if (!user) return;
+    if (!user) {
+      setIsLoadingScope(false);
+      return;
+    }
     setIsLoadingScope(true);
     setScopeError(null);
     try {

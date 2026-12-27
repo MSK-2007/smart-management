@@ -412,14 +412,25 @@ export class AppointmentService {
     const startMinutes = this.timeToMinutes(dto.startTime);
     const endTime = this.minutesToTime(startMinutes + duration);
 
-    // Resolve customer
+    // Resolve customer (by phone, or by authenticated user_id if phone differs)
     let customerId: string;
-    const { data: existingCustomer } = await supabase
+    const { data: existingByPhone } = await supabase
       .from('customers')
       .select('id')
       .eq('organization_id', orgId)
       .eq('phone', dto.phone)
       .maybeSingle();
+
+    let existingCustomer = existingByPhone;
+    if (!existingCustomer && dto.userId) {
+      const { data: existingByUser } = await supabase
+        .from('customers')
+        .select('id')
+        .eq('organization_id', orgId)
+        .eq('user_id', dto.userId)
+        .maybeSingle();
+      existingCustomer = existingByUser;
+    }
 
     if (existingCustomer) {
       customerId = existingCustomer.id;

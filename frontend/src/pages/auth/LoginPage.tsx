@@ -31,7 +31,14 @@ export function LoginPage() {
         navigate('/admin/dashboard', { replace: true });
       }
     } catch (err: any) {
-      setError(err?.message || 'Unable to sign in. Please verify your email and password.');
+      const msg = err?.message || 'Unable to sign in. Please verify your email and password.';
+      if (msg.toLowerCase().includes('email not confirmed') || msg.toLowerCase().includes('verify your email')) {
+        navigate(`/verify-email?email=${encodeURIComponent(email.trim().toLowerCase())}`, {
+          replace: true,
+        });
+        return;
+      }
+      setError(msg);
     } finally {
       setIsLoading(false);
     }
