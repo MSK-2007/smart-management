@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { appointmentController } from '../controllers/appointmentController.js';
-import { authenticate, optionalAuthenticate } from '../middleware/auth.js';
+import { authenticate } from '../middleware/auth.js';
 import { requireStaff, requireBranchManager } from '../middleware/rbac.js';
 import { requireBranchAccess } from '../middleware/branchScope.js';
 import { validateBody } from '../middleware/validate.js';
@@ -17,10 +17,10 @@ const router = Router();
 // 1. Get available slots for a branch & service
 router.get('/slots', appointmentController.getAvailableSlots);
 
-// 2. Book appointment (authenticated customer or guest)
+// 2. Book appointment (requires authenticated & email-verified user)
 router.post(
   '/',
-  optionalAuthenticate,
+  authenticate,
   validateBody(createAppointmentSchema),
   appointmentController.bookAppointment
 );

@@ -67,7 +67,16 @@ export function AuthCallbackPage() {
 
         setTimeout(() => {
           if (!active) return;
-          if (authedUser?.role === UserRole.STAFF) {
+          const savedRedirect = sessionStorage.getItem('sq_post_auth_redirect');
+          sessionStorage.removeItem('sq_post_auth_redirect');
+          if (
+            savedRedirect &&
+            savedRedirect.startsWith('/') &&
+            !savedRedirect.startsWith('//') &&
+            !(authedUser?.role === UserRole.CUSTOMER && savedRedirect.startsWith('/admin'))
+          ) {
+            navigate(savedRedirect, { replace: true });
+          } else if (authedUser?.role === UserRole.STAFF) {
             navigate('/admin/staff-queue', { replace: true });
           } else if (
             authedUser?.role === UserRole.ADMIN ||

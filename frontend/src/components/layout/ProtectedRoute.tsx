@@ -1,5 +1,5 @@
 import React from 'react';
-import { Navigate, Outlet, Link } from 'react-router-dom';
+import { Navigate, Outlet, Link, useLocation } from 'react-router-dom';
 import { ShieldAlert, ArrowLeft } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
 import { UserRole } from '@smart-queue/shared';
@@ -11,6 +11,8 @@ interface ProtectedRouteProps {
 
 export function ProtectedRoute({ allowedRoles }: ProtectedRouteProps) {
   const { user, isAuthenticated, isLoading, unverifiedEmail, hasRole } = useAuth();
+  const location = useLocation();
+  const intendedPath = `${location.pathname}${location.search}`;
 
   if (isLoading) {
     return (
@@ -26,11 +28,24 @@ export function ProtectedRoute({ allowedRoles }: ProtectedRouteProps) {
   }
 
   if (unverifiedEmail) {
-    return <Navigate to={`/verify-email?email=${encodeURIComponent(unverifiedEmail)}`} replace />;
+    if (intendedPath && intendedPath !== '/') {
+      sessionStorage.setItem('sq_post_auth_redirect', intendedPath);
+    }
+    return (
+      <Navigate
+        to={`/verify-email?email=${encodeURIComponent(unverifiedEmail)}&redirect=${encodeURIComponent(intendedPath)}`}
+        replace
+      />
+    );
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return (
+      <Navigate
+        to={`/login?redirect=${encodeURIComponent(intendedPath)}`}
+        replace
+      />
+    );
   }
 
   if (allowedRoles && !hasRole(allowedRoles)) {

@@ -20,6 +20,17 @@ export function RegisterPage() {
 
   const initialMode: AccountMode =
     searchParams.get('mode') === 'organization' ? 'organization' : 'customer';
+  const rawRedirect = searchParams.get('redirect');
+  const redirectTarget =
+    rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
+      ? rawRedirect
+      : null;
+
+  React.useEffect(() => {
+    if (redirectTarget) {
+      sessionStorage.setItem('sq_post_auth_redirect', redirectTarget);
+    }
+  }, [redirectTarget]);
   const [mode, setMode] = useState<AccountMode>(initialMode);
   const [formData, setFormData] = useState({
     firstName: '',
@@ -92,13 +103,25 @@ export function RegisterPage() {
       const result = await register(payload);
       if (result.needsEmailVerification) {
         setSuccessMsg(`Verification email sent to ${result.email}. Redirecting...`);
-        navigate(`/verify-email?email=${encodeURIComponent(result.email)}`, { replace: true });
+        const verifyUrl = redirectTarget
+          ? `/verify-email?email=${encodeURIComponent(result.email)}&redirect=${encodeURIComponent(redirectTarget)}`
+          : `/verify-email?email=${encodeURIComponent(result.email)}`;
+        navigate(verifyUrl, { replace: true });
         return;
       }
 
       setSuccessMsg('Account created successfully. Redirecting...');
       const authedUser = result.user;
-      if (authedUser?.role === UserRole.CUSTOMER) {
+      const savedRedirect = redirectTarget || sessionStorage.getItem('sq_post_auth_redirect');
+      sessionStorage.removeItem('sq_post_auth_redirect');
+      if (
+        savedRedirect &&
+        savedRedirect.startsWith('/') &&
+        !savedRedirect.startsWith('//') &&
+        !(authedUser?.role === UserRole.CUSTOMER && savedRedirect.startsWith('/admin'))
+      ) {
+        navigate(savedRedirect, { replace: true });
+      } else if (authedUser?.role === UserRole.CUSTOMER) {
         navigate('/customer', { replace: true });
       } else {
         navigate('/admin/dashboard', { replace: true });

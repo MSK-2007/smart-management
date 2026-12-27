@@ -71,7 +71,9 @@ export function App() {
             {/* Customer Portal Routes */}
             <Route path="/customer" element={<CustomerDashboardPage />} />
             <Route path="/customer/walk-in" element={<WalkInBookingPage />} />
-            <Route path="/customer/book-appointment" element={<AppointmentBookingPage />} />
+            <Route element={<ProtectedRoute />}>
+              <Route path="/customer/book-appointment" element={<AppointmentBookingPage />} />
+            </Route>
             <Route path="/customer/ticket/:id" element={<LiveTicketPage />} />
 
             {/* Protected Admin & Staff Routes (Customers strictly blocked) */}

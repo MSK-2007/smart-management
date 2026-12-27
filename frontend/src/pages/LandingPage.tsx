@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity,
   ArrowRight,
@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Clock,
   LayoutDashboard,
+  LogOut,
   MessageSquare,
   Monitor,
   RefreshCw,
@@ -38,13 +39,22 @@ interface HomeAppointment {
 }
 
 export function LandingPage() {
+  const navigate = useNavigate();
   const { theme, toggleTheme } = useTheme();
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, logout } = useAuth();
   const [appointments, setAppointments] = useState<HomeAppointment[]>([]);
   const [isLoadingAppts, setIsLoadingAppts] = useState(false);
   const [apptError, setApptError] = useState<string | null>(null);
 
   const isCustomer = isAuthenticated && user?.role === UserRole.CUSTOMER;
+  const bookAppointmentHref = isAuthenticated
+    ? '/customer/book-appointment'
+    : '/login?role=customer&redirect=%2Fcustomer%2Fbook-appointment';
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/', { replace: true });
+  };
 
   const loadUpcomingAppointments = useCallback(async () => {
     if (!isCustomer) {
@@ -129,8 +139,8 @@ export function LandingPage() {
             <Link to="/customer/walk-in" className="hover:text-foreground transition-colors">
               Walk-In Ticket
             </Link>
-            <Link to="/customer/book-appointment" className="hover:text-foreground transition-colors">
-              Appointments
+            <Link to={bookAppointmentHref} className="hover:text-foreground transition-colors">
+              Book Appointment
             </Link>
             <Link to="/register?mode=organization" className="hover:text-foreground transition-colors">
               For Organizations
@@ -148,21 +158,32 @@ export function LandingPage() {
             </button>
 
             {isAuthenticated ? (
-              <Link to={portalHref}>
-                <Button size="sm">
-                  Open Workspace
-                  <ArrowRight className="h-3.5 w-3.5" />
+              <>
+                <Link to={portalHref}>
+                  <Button size="sm">
+                    Open Workspace
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Button>
+                </Link>
+                <Button variant="outline" size="sm" onClick={handleLogout}>
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Logout</span>
                 </Button>
-              </Link>
+              </>
             ) : (
               <>
-                <Link to="/login">
+                <Link to="/login?role=customer&redirect=%2Fcustomer">
                   <Button variant="outline" size="sm">
-                    Sign In
+                    Customer Login
+                  </Button>
+                </Link>
+                <Link to="/login" className="hidden sm:inline-flex">
+                  <Button variant="ghost" size="sm">
+                    Staff Login
                   </Button>
                 </Link>
                 <Link to="/register" className="hidden sm:inline-flex">
-                  <Button size="sm">Get Started</Button>
+                  <Button size="sm">Register</Button>
                 </Link>
               </>
             )}
@@ -410,12 +431,17 @@ export function LandingPage() {
                 </p>
               </div>
               <div className="mt-5 flex flex-wrap gap-2 pt-4 border-t border-border">
+                <Link to={bookAppointmentHref}>
+                  <Button size="sm">Book Appointment</Button>
+                </Link>
                 <Link to="/customer/walk-in">
-                  <Button size="sm">Get Walk-In Ticket</Button>
+                  <Button variant="outline" size="sm">Walk-In Ticket</Button>
                 </Link>
-                <Link to="/customer/book-appointment">
-                  <Button variant="outline" size="sm">Book Slot</Button>
-                </Link>
+                {!isAuthenticated && (
+                  <Link to="/login?role=customer&redirect=%2Fcustomer">
+                    <Button variant="ghost" size="sm">Customer Login</Button>
+                  </Link>
+                )}
               </div>
             </div>
 

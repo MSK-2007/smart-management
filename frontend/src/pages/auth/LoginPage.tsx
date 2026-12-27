@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Activity, ArrowRight, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
 import { UserRole } from '@smart-queue/shared';
@@ -8,13 +8,30 @@ import { Input } from '../../components/ui/Input.js';
 import { Alert } from '../../components/ui/Alert.js';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/Card.js';
 
+function isSafeRedirect(path: string | null): path is string {
+  return Boolean(path && path.startsWith('/') && !path.startsWith('//'));
+}
+
 export function LoginPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { login } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const rawRedirect = searchParams.get('redirect');
+  const redirectTarget = isSafeRedirect(rawRedirect) ? rawRedirect : null;
+  const isCustomerMode =
+    searchParams.get('role') === 'customer' ||
+    Boolean(redirectTarget?.startsWith('/customer'));
+
+  useEffect(() => {
+    if (redirectTarget) {
+      sessionStorage.setItem('sq_post_auth_redirect', redirectTarget);
+    }
+  }, [redirectTarget]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -23,7 +40,15 @@ export function LoginPage() {
 
     try {
       const authedUser = await login(email, password);
-      if (authedUser?.role === UserRole.CUSTOMER) {
+      const savedRedirect = redirectTarget || sessionStorage.getItem('sq_post_auth_redirect');
+      sessionStorage.removeItem('sq_post_auth_redirect');
+
+      if (
+        isSafeRedirect(savedRedirect) &&
+        !(authedUser?.role === UserRole.CUSTOMER && savedRedirect.startsWith('/admin'))
+      ) {
+        navigate(savedRedirect, { replace: true });
+      } else if (authedUser?.role === UserRole.CUSTOMER) {
         navigate('/customer', { replace: true });
       } else if (authedUser?.role === UserRole.STAFF) {
         navigate('/admin/staff-queue', { replace: true });
@@ -33,9 +58,10 @@ export function LoginPage() {
     } catch (err: any) {
       const msg = err?.message || 'Unable to sign in. Please verify your email and password.';
       if (msg.toLowerCase().includes('email not confirmed') || msg.toLowerCase().includes('verify your email')) {
-        navigate(`/verify-email?email=${encodeURIComponent(email.trim().toLowerCase())}`, {
-          replace: true,
-        });
+        const verifyUrl = redirectTarget
+          ? `/verify-email?email=${encodeURIComponent(email.trim().toLowerCase())}&redirect=${encodeURIComponent(redirectTarget)}`
+          : `/verify-email?email=${encodeURIComponent(email.trim().toLowerCase())}`;
+        navigate(verifyUrl, { replace: true });
         return;
       }
       setError(msg);
@@ -110,9 +136,13 @@ export function LoginPage() {
 
           <Card>
             <CardHeader className="space-y-1 pb-4">
-              <CardTitle className="text-lg font-semibold">Sign in to your account</CardTitle>
+              <CardTitle className="text-lg font-semibold">
+                {isCustomerMode ? 'Customer Login' : 'Sign in to your account'}
+              </CardTitle>
               <CardDescription>
-                Enter your registered email address and password
+                {isCustomerMode
+                  ? 'Sign in with your verified customer account to book and manage appointments'
+                  : 'Enter your registered email address and password'}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -163,7 +193,10 @@ export function LoginPage() {
           <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>
               New to Smart Queue?{' '}
-              <Link to="/register" className="font-medium text-primary hover:underline">
+              <Link
+                to={redirectTarget ? `/register?redirect=${encodeURIComponent(redirectTarget)}` : '/register'}
+                className="font-medium text-primary hover:underline"
+              >
                 Create an account
               </Link>
             </span>
