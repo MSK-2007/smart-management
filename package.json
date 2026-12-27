@@ -11,6 +11,7 @@
     "test:shared": "cd shared && npm test",
     "test:backend": "cd backend && npm test",
     "test": "npm run test:shared && npm run test:backend",
+    "dev": "concurrently -n \"backend,frontend\" -c \"cyan,green\" --prefix \"[{name}]\" --kill-others \"npm run dev --prefix backend\" \"npm run dev --prefix frontend\"",
     "dev:backend": "cd backend && npm start",
     "dev:frontend": "cd frontend && npm run dev",
     "start": "cd backend && npm start"
@@ -25,5 +26,8 @@
     "typescript"
   ],
   "author": "Smart Queue Team",
-  "license": "UNLICENSED"
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
 }
