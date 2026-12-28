@@ -9,6 +9,11 @@ import { Modal } from '../../components/ui/Modal.js';
 import { Select } from '../../components/ui/Select.js';
 import { Input } from '../../components/ui/Input.js';
 import {
+  SimulatedPhoneCallPanel,
+  DemoCallLanguage,
+  DemoCallRequest,
+} from '../../components/staff/SimulatedPhoneCallPanel.js';
+import {
   Ticket,
   Play,
   CheckCircle2,
@@ -68,6 +73,11 @@ export function StaffQueuePage() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  // Demo Phone Call State
+  const [demoCallLanguage, setDemoCallLanguage] = useState<DemoCallLanguage>('en');
+  const [autoDemoCall, setAutoDemoCall] = useState<boolean>(true);
+  const [demoCallRequest, setDemoCallRequest] = useState<DemoCallRequest | null>(null);
 
   // Modals
   const [showCompleteModal, setShowCompleteModal] = useState<boolean>(false);
@@ -214,6 +224,26 @@ export function StaffQueuePage() {
     }
   };
 
+  const triggerDemoCall = useCallback(
+    (ticket: any, simulateFailure = false) => {
+      if (!ticket) return;
+      const counterObj = counters.find((c) => c.id === selectedCounterId);
+      const counterLabel = counterObj
+        ? `${counterObj.name} (#${counterObj.number})`
+        : ticket.counters?.name || 'Assigned Counter';
+      setDemoCallRequest({
+        id: `demo_${ticket.id}_${Date.now()}`,
+        ticketNumber: ticket.ticket_number,
+        counterName: counterLabel,
+        customerName: ticket.customers?.full_name,
+        customerPhone: ticket.customers?.phone || (simulateFailure ? undefined : '+919900000000'),
+        language: demoCallLanguage,
+        simulateFailure,
+      });
+    },
+    [counters, selectedCounterId, demoCallLanguage]
+  );
+
   const handleCallNext = async () => {
     if (!selectedCounterId) {
       setError('Please select an active counter first.');
@@ -228,6 +258,8 @@ export function StaffQueuePage() {
       });
       if (res.success && !res.data) {
         setInfoMsg('No customers are currently waiting in queue.');
+      } else if (res.success && res.data && autoDemoCall) {
+        triggerDemoCall(res.data);
       }
       await fetchQueueData();
     } catch (err: any) {
@@ -246,6 +278,9 @@ export function StaffQueuePage() {
         counterId: selectedCounterId,
       });
       setInfoMsg(`Recalled ticket ${currentTicket.ticket_number}.`);
+      if (autoDemoCall) {
+        triggerDemoCall(currentTicket);
+      }
       await fetchQueueData();
     } catch (err: any) {
       setError(err?.message || 'Error recalling ticket');
@@ -783,6 +818,24 @@ export function StaffQueuePage() {
               </CardContent>
             </Card>
           )}
+
+          {/* Demo Mode Simulated Phone Calling */}
+          <SimulatedPhoneCallPanel
+            callRequest={demoCallRequest}
+            preferredLanguage={demoCallLanguage}
+            onChangeLanguage={setDemoCallLanguage}
+            autoCallEnabled={autoDemoCall}
+            onToggleAutoCall={setAutoDemoCall}
+            onManualDemoCall={() => {
+              const target = currentTicket || waitingTickets[0] || servingTickets[0];
+              if (target) triggerDemoCall(target, false);
+            }}
+            onSimulateFailedCall={() => {
+              const target = currentTicket || waitingTickets[0] || servingTickets[0];
+              if (target) triggerDemoCall(target, true);
+            }}
+            canCallCurrent={Boolean(currentTicket || waitingTickets.length > 0 || servingTickets.length > 0)}
+          />
 
           {/* Today's Appointments Integration */}
           <Card>
