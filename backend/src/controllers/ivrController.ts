@@ -14,6 +14,10 @@ export class IVRController {
    */
   public validateSignature(req: Request): boolean {
     if (!env.TWILIO_AUTH_TOKEN) {
+      if (env.NODE_ENV === 'production') {
+        logger.error('[IVR Webhook] TWILIO_AUTH_TOKEN is not set in production; rejecting webhook');
+        return false;
+      }
       // In simulator/development mode without auth token, permit with warning
       return true;
     }
@@ -144,6 +148,29 @@ export class IVRController {
       res.json({ success: true, data: result });
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : 'Unknown IVR simulation error';
+      res.status(500).json({ success: false, error: errorMsg });
+    }
+  }
+
+  public async initiateOutboundCall(req: Request, res: Response): Promise<void> {
+    const { to, language, eventType, ticketNumber, counterName, appointmentTime, forceSandbox } = req.body || {};
+    if (!to || typeof to !== 'string') {
+      res.status(400).json({ success: false, error: 'Recipient phone number (to) is required' });
+      return;
+    }
+    try {
+      const result = await ivrService.sendOutboundCall({
+        to: to.trim(),
+        language: language === 'kn' ? 'kn' : 'en',
+        eventType: eventType || 'QUEUE_STATUS',
+        ticketNumber,
+        counterName,
+        appointmentTime,
+        forceSandbox: forceSandbox !== false,
+      });
+      res.json({ success: true, data: result });
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : 'Outbound IVR call failed';
       res.status(500).json({ success: false, error: errorMsg });
     }
   }

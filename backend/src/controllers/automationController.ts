@@ -1,8 +1,41 @@
+import crypto from 'node:crypto';
 import { Request, Response } from 'express';
 import { automationService } from '../services/automationService.js';
+import { env } from '../config/env.js';
 import { executeAutomationSweepSchema } from '@smart-queue/shared';
 
 export class AutomationController {
+  public async executeScheduledCron(req: Request, res: Response): Promise<void> {
+    if (!env.CRON_SECRET) {
+      res.status(503).json({
+        success: false,
+        error: 'CRON_SECRET is not configured on the server',
+      });
+      return;
+    }
+
+    const authHeader = req.headers.authorization || '';
+    const expected = `Bearer ${env.CRON_SECRET}`;
+    const authBuf = Buffer.from(authHeader);
+    const expectedBuf = Buffer.from(expected);
+
+    if (
+      authBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(authBuf, expectedBuf)
+    ) {
+      res.status(401).json({ success: false, error: 'Unauthorized cron invocation' });
+      return;
+    }
+
+    try {
+      const summary = await automationService.runScheduledBranchSweeps();
+      res.json({ success: true, data: summary });
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : 'Scheduled sweep error';
+      res.status(500).json({ success: false, error: errorMsg });
+    }
+  }
+
   public async executeSweep(req: Request, res: Response): Promise<void> {
     const parseResult = executeAutomationSweepSchema.safeParse(req.body);
     if (!parseResult.success) {

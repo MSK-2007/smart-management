@@ -15,6 +15,10 @@ export class WhatsAppWebhookHandler {
    */
   public validateSignature(rawBody: string | Buffer, signatureHeader?: string): boolean {
     if (!env.WHATSAPP_APP_SECRET) {
+      if (env.NODE_ENV === 'production') {
+        logger.error('[WhatsApp Webhook] WHATSAPP_APP_SECRET is not set in production; rejecting webhook');
+        return false;
+      }
       // In development/test mode without app secret, allow with warning
       return true;
     }

@@ -61,6 +61,7 @@ export function StaffQueuePage() {
   const [servingTickets, setServingTickets] = useState<any[]>([]);
   const [waitingTickets, setWaitingTickets] = useState<any[]>([]);
   const [heldTickets, setHeldTickets] = useState<any[]>([]);
+  const [todayAppointments, setTodayAppointments] = useState<any[]>([]);
   const [stats, setStats] = useState<QueueStats | null>(null);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -135,13 +136,19 @@ export function StaffQueuePage() {
     }
     try {
       const filterQuery = serviceFilter ? `&serviceId=${encodeURIComponent(serviceFilter)}` : '';
-      const [statsRes, activeRes] = await Promise.all([
+      const todayDate = new Date().toISOString().split('T')[0];
+      const [statsRes, activeRes, apptRes] = await Promise.all([
         api.get<QueueStats>(`/queue/stats/${branchId}`),
         api.get<any>(`/queue/active/${branchId}?pageSize=100${filterQuery}`),
+        api.get<any[]>(`/appointments/branch/${branchId}?date=${todayDate}`).catch(() => ({ success: false, data: [] })),
       ]);
 
       if (statsRes.success && statsRes.data) {
         setStats(statsRes.data);
+      }
+
+      if (apptRes.success && Array.isArray(apptRes.data)) {
+        setTodayAppointments(apptRes.data);
       }
 
       if (activeRes.success && activeRes.data?.tickets) {
@@ -189,6 +196,23 @@ export function StaffQueuePage() {
     const interval = setInterval(fetchQueueData, 8000);
     return () => clearInterval(interval);
   }, [branchId, fetchQueueData]);
+
+  const handleCheckInAppointment = async (appointmentId: string) => {
+    setActionLoading(`checkin-${appointmentId}`);
+    setError(null);
+    setInfoMsg(null);
+    try {
+      const res = await api.post<any>(`/appointments/${appointmentId}/check-in`, {});
+      if (res.success) {
+        setInfoMsg(res.message || 'Customer checked in and queue token assigned.');
+        await fetchQueueData();
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Unable to check in appointment');
+    } finally {
+      setActionLoading(null);
+    }
+  };
 
   const handleCallNext = async () => {
     if (!selectedCounterId) {
@@ -759,6 +783,53 @@ export function StaffQueuePage() {
               </CardContent>
             </Card>
           )}
+
+          {/* Today's Appointments Integration */}
+          <Card>
+            <CardHeader className="border-b border-border py-3">
+              <CardTitle className="text-sm font-semibold">
+                Today&apos;s Appointments ({todayAppointments.length})
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              {todayAppointments.length === 0 ? (
+                <div className="p-6 text-center text-xs text-muted-foreground">
+                  No scheduled appointments for today at this branch.
+                </div>
+              ) : (
+                <div className="divide-y divide-border">
+                  {todayAppointments.map((appt) => (
+                    <div key={appt.id} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-foreground">
+                            {appt.customers?.full_name || 'Visitor'}
+                          </span>
+                          <Badge variant={appt.status === 'CONFIRMED' ? 'default' : appt.status === 'CHECKED_IN' ? 'success' : 'outline'}>
+                            {appt.status}
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">
+                          {String(appt.start_time).slice(0, 5)} · {appt.services?.name || 'Service'}
+                        </p>
+                      </div>
+                      {appt.status === 'CONFIRMED' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleCheckInAppointment(appt.id)}
+                          isLoading={actionLoading === `checkin-${appt.id}`}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                          Check In
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </div>
       </div>
 

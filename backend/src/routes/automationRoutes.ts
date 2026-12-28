@@ -7,6 +7,9 @@ import { UserRole } from '@smart-queue/shared';
 
 const router = Router();
 
+// Vercel Cron scheduled sweep endpoint (authorized via CRON_SECRET Bearer token)
+router.get('/cron', (req, res) => automationController.executeScheduledCron(req, res));
+
 router.use(authenticate);
 router.use(requireRole([UserRole.ADMIN, UserRole.BRANCH_MANAGER]));
 

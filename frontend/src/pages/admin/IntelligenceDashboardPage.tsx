@@ -5,6 +5,8 @@ import { Button } from '../../components/ui/Button.js';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/Card.js';
 import { Badge } from '../../components/ui/Badge.js';
 import { Select } from '../../components/ui/Select.js';
+import { Tabs } from '../../components/ui/Tabs.js';
+import { QueueSimulatorPanel } from '../../components/admin/QueueSimulatorPanel.js';
 import {
   BrainCircuit,
   TrendingUp,
@@ -18,6 +20,7 @@ import {
   UserX,
   GitBranch,
   Info,
+  Download,
 } from 'lucide-react';
 import {
   CrowdPrediction,
@@ -38,6 +41,7 @@ export function IntelligenceDashboardPage() {
   } = useOrgBranchScope();
 
   const [windowDays, setWindowDays] = useState<'7' | '30' | '90'>('30');
+  const [activeTab, setActiveTab] = useState<'analytics' | 'simulator'>('analytics');
   const [crowd, setCrowd] = useState<any | null>(null);
   const [forecasts, setForecasts] = useState<any[]>([]);
   const [recommendations, setRecommendations] = useState<CounterAllocationRecommendation[]>([]);
@@ -116,6 +120,27 @@ export function IntelligenceDashboardPage() {
     }
   };
 
+  const handleExportReport = () => {
+    if (!analytics) return;
+    const rows = [
+      ['Metric', 'Value'],
+      ['Window Days', String(windowDays)],
+      ['Total Tickets', String(analytics.volume?.totalTickets ?? 0)],
+      ['Completed Tickets', String(analytics.volume?.completedTickets ?? 0)],
+      ['No-Show Rate (%)', String(analytics.noShow?.noShowRatePct ?? 0)],
+      ['Avg Service Duration (min)', String(analytics.durations?.avgServiceMinutes ?? 'N/A')],
+      ['Avg Wait Duration (min)', String(analytics.durations?.avgWaitMinutes ?? 'N/A')],
+    ];
+    const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `smart-queue-report-${windowDays}d.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const getCrowdBadgeVariant = (level?: string) => {
     switch (level) {
       case 'LOW':
@@ -175,12 +200,30 @@ export function IntelligenceDashboardPage() {
               ]}
             />
           </div>
+          <Button variant="outline" size="sm" onClick={handleExportReport} disabled={!analytics}>
+            <Download className="w-4 h-4 mr-1.5" />
+            Export Report
+          </Button>
           <Button variant="outline" size="sm" onClick={fetchIntelligenceData} disabled={isLoading}>
             <RefreshCw className={`w-4 h-4 mr-1.5 ${isLoading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
         </div>
       </div>
+
+      <Tabs
+        activeTab={activeTab}
+        onChange={(id) => setActiveTab(id as 'analytics' | 'simulator')}
+        tabs={[
+          { id: 'analytics', label: 'Live Analytics & Forecasting' },
+          { id: 'simulator', label: 'Queue What-If Simulator' },
+        ]}
+      />
+
+      {activeTab === 'simulator' ? (
+        <QueueSimulatorPanel />
+      ) : (
+        <>
 
       {(error || scopeError) && (
         <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
@@ -446,6 +489,8 @@ export function IntelligenceDashboardPage() {
               </CardContent>
             </Card>
           )}
+        </>
+      )}
         </>
       )}
     </div>

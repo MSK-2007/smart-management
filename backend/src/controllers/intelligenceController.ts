@@ -1,6 +1,10 @@
 import { Request, Response, NextFunction } from 'express';
 import { intelligenceService } from '../intelligence/intelligenceService.js';
 import { analyticsService } from '../intelligence/analyticsService.js';
+import {
+  queueSimulatorEngine,
+  queueSimulationInputSchema,
+} from '../intelligence/queueSimulatorEngine.js';
 import { getParam } from '../utils/params.js';
 import { PriorityLevel } from '@smart-queue/shared';
 
@@ -135,6 +139,25 @@ export class IntelligenceController {
       const days = req.query.days ? parseInt(String(req.query.days), 10) || 30 : 30;
       const rows = await analyticsService.getBranchComparison(req.user, organizationId, days);
       res.json({ success: true, data: rows });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async runSimulation(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const parsed = queueSimulationInputSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          success: false,
+          error: 'Invalid simulation parameters',
+          details: parsed.error.issues,
+        });
+        return;
+      }
+
+      const result = queueSimulatorEngine.runSimulation(parsed.data);
+      res.json({ success: true, data: result });
     } catch (error) {
       next(error);
     }

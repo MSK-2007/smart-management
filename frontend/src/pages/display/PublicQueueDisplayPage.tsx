@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { api } from '../../lib/api.js';
 import { supabase } from '../../lib/supabase.js';
-import { PublicDisplayFeed, PublicDisplayItem } from '@smart-queue/shared';
-import { Tv, Clock, Bell, Building2, Ticket, Users } from 'lucide-react';
+import { PublicDisplayFeed } from '@smart-queue/shared';
+import { Tv, Bell, Building2, Ticket, Users, Volume2, VolumeX, Maximize2, Minimize2 } from 'lucide-react';
 
 export function PublicQueueDisplayPage() {
   const { branchId } = useParams<{ branchId: string }>();
@@ -11,6 +11,31 @@ export function PublicQueueDisplayPage() {
   const [currentTime, setCurrentTime] = useState<string>('');
   const [lastCalledToken, setLastCalledToken] = useState<string | null>(null);
   const [hasNewAlert, setHasNewAlert] = useState<boolean>(false);
+  const [audioEnabled, setAudioEnabled] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+
+  const announceToken = useCallback((ticketNumber: string, counterName: string) => {
+    if (!audioEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(
+        `Token ${ticketNumber}. Please proceed to ${counterName}.`
+      );
+      utterance.lang = 'en-IN';
+      utterance.rate = 0.95;
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      // Non-fatal if browser blocks speech
+    }
+  }, [audioEnabled]);
+
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
+    } else {
+      document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {});
+    }
+  };
 
   // Live Clock
   useEffect(() => {
@@ -34,10 +59,12 @@ export function PublicQueueDisplayPage() {
         setFeed(res.data);
 
         // Check if there is a newly called token
-        const currentCalling = res.data.currently_serving[0]?.ticket_number;
+        const firstServing = res.data.currently_serving[0];
+        const currentCalling = firstServing?.ticket_number;
         if (currentCalling && currentCalling !== lastCalledToken) {
           setLastCalledToken(currentCalling);
           setHasNewAlert(true);
+          announceToken(currentCalling, firstServing.counter_name || 'assigned counter');
           setTimeout(() => setHasNewAlert(false), 5000);
         }
       }
@@ -94,7 +121,27 @@ export function PublicQueueDisplayPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-6">
+        <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={() => setAudioEnabled((a) => !a)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+              audioEnabled
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            {audioEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            <span>{audioEnabled ? 'Audio On' : 'Audio Off'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition-colors"
+          >
+            {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            <span className="hidden sm:inline">{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
+          </button>
           <div className="text-right">
             <div className="text-4xl font-mono font-bold tracking-wider text-slate-100">
               {currentTime}

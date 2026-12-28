@@ -43,4 +43,12 @@ router.get(
   intelligenceController.getBranchComparison
 );
 
+// Queue What-If Simulator (Never modifies production queue records)
+router.post(
+  '/simulate',
+  authenticate,
+  requireBranchManager,
+  intelligenceController.runSimulation
+);
+
 export default router;

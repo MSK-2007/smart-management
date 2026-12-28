@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '../../config/supabase.js';
+import { env } from '../../config/env.js';
 import { IVRLanguage, IVRSimulateRequest, IVRSimulateResponse } from './ivrTypes.js';
 import { TwiMLBuilder } from './twimlBuilder.js';
 import { QueueTicketStatus } from '@smart-queue/shared';
@@ -180,6 +181,131 @@ export class IVRService {
       spokenText: menu.text,
       twimlXml: menu.xml,
     };
+  }
+
+  /**
+   * Initiate an outbound voice notification call via Twilio REST API.
+   * Uses simulator mode when Twilio credentials are not configured or forceSandbox=true.
+   */
+  public async sendOutboundCall(params: {
+    to: string;
+    language: IVRLanguage;
+    eventType: 'APPOINTMENT_CONFIRMATION' | 'APPOINTMENT_REMINDER' | 'TOKEN_CALL' | 'QUEUE_STATUS' | 'MISSED_APPOINTMENT';
+    ticketNumber?: string;
+    counterName?: string;
+    appointmentTime?: string;
+    forceSandbox?: boolean;
+  }): Promise<{
+    success: boolean;
+    callSid: string;
+    isSimulated: boolean;
+    status: 'queued' | 'simulated' | 'failed';
+    twimlXml: string;
+    spokenText: string;
+    error?: string;
+  }> {
+    const voice = TwiMLBuilder.getVoice(params.language);
+    const langCode = TwiMLBuilder.getLangCode(params.language);
+
+    let spokenText = '';
+    if (params.eventType === 'TOKEN_CALL') {
+      spokenText =
+        params.language === 'kn'
+          ? `ಸ್ಮಾರ್ಟ್ ಕ್ಯೂ ಪ್ರಕಟಣೆ. ಟೋಕನ್ ${params.ticketNumber || ''}, ದಯವಿಟ್ಟು ${params.counterName || 'ಕೌಂಟರ್'} ಗೆ ತೆರಳಿ.`
+          : `Smart Queue alert. Token ${params.ticketNumber || ''}, please proceed to ${params.counterName || 'your assigned counter'}.`;
+    } else if (params.eventType === 'APPOINTMENT_CONFIRMATION') {
+      spokenText =
+        params.language === 'kn'
+          ? `ನಿಮ್ಮ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್ ${params.appointmentTime || ''} ಕ್ಕೆ ದೃಢೀಕರಿಸಲ್ಪಟ್ಟಿದೆ. ಧನ್ಯವಾದಗಳು.`
+          : `Your Smart Queue appointment is confirmed for ${params.appointmentTime || 'your scheduled time'}. Thank you.`;
+    } else if (params.eventType === 'APPOINTMENT_REMINDER') {
+      spokenText =
+        params.language === 'kn'
+          ? `ನೆನಪು: ನಿಮ್ಮ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್ ${params.appointmentTime || ''} ಕ್ಕೆ ನಿಗದಿಯಾಗಿದೆ.`
+          : `Reminder: Your Smart Queue appointment is scheduled for ${params.appointmentTime || 'today'}.`;
+    } else if (params.eventType === 'MISSED_APPOINTMENT') {
+      spokenText =
+        params.language === 'kn'
+          ? `ನಿಮ್ಮ ನಿಗದಿತ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್ ಸಮಯ ಮೀರಿದೆ. ದಯವಿಟ್ಟು ಆಸ್ಪತ್ರೆಯ ರಿಸೆಪ್ಷನ್ ಅನ್ನು ಸಂಪರ್ಕಿಸಿ.`
+          : `You missed your scheduled Smart Queue appointment window. Please contact reception to reschedule.`;
+    } else {
+      spokenText =
+        params.language === 'kn'
+          ? `ನಿಮ್ಮ ಟೋಕನ್ ${params.ticketNumber || ''} ಕ್ಯೂನಲ್ಲಿ ಸಕ್ರಿಯವಾಗಿದೆ.`
+          : `Your Smart Queue token ${params.ticketNumber || ''} is currently active in the queue.`;
+    }
+
+    const twimlXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Say voice="${voice}" language="${langCode}">${spokenText}</Say>\n  <Hangup/>\n</Response>`;
+
+    const isSandbox =
+      params.forceSandbox ||
+      !env.TWILIO_ACCOUNT_SID ||
+      !env.TWILIO_AUTH_TOKEN ||
+      !env.TWILIO_PHONE_NUMBER;
+
+    if (isSandbox) {
+      const simSid = `CA_sim_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      logger.info(`[IVR Simulator] Outbound ${params.eventType} (${params.language}) prepared for ${params.to} (Sim SID: ${simSid})`);
+      return {
+        success: true,
+        callSid: simSid,
+        isSimulated: true,
+        status: 'simulated',
+        twimlXml,
+        spokenText,
+      };
+    }
+
+    try {
+      const url = `https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_ACCOUNT_SID}/Calls.json`;
+      const authHeader = Buffer.from(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`).toString('base64');
+      const form = new URLSearchParams({
+        To: params.to,
+        From: env.TWILIO_PHONE_NUMBER!,
+        Twiml: twimlXml,
+      });
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${authHeader}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as { sid?: string; message?: string };
+      if (!response.ok) {
+        return {
+          success: false,
+          callSid: '',
+          isSimulated: false,
+          status: 'failed',
+          twimlXml,
+          spokenText,
+          error: data.message || `Twilio HTTP ${response.status}`,
+        };
+      }
+
+      return {
+        success: true,
+        callSid: data.sid || `CA_${Date.now()}`,
+        isSimulated: false,
+        status: 'queued',
+        twimlXml,
+        spokenText,
+      };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        callSid: '',
+        isSimulated: false,
+        status: 'failed',
+        twimlXml,
+        spokenText,
+        error: err instanceof Error ? err.message : 'Twilio network error',
+      };
+    }
   }
 }
 

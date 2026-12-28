@@ -35,6 +35,8 @@ const envSchema = z.object({
   TWILIO_ACCOUNT_SID: optionalString(),
   TWILIO_AUTH_TOKEN: optionalString(),
   TWILIO_PHONE_NUMBER: optionalString(),
+  // Vercel Cron Secret (Required to authorize scheduled automation sweeps)
+  CRON_SECRET: optionalString(),
 });
 
 const parsed = envSchema.safeParse(process.env);

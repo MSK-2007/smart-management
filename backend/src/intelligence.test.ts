@@ -7,6 +7,8 @@ import { WHATSAPP_TEMPLATES } from './integrations/whatsapp/whatsappTemplates.js
 import { whatsappClient } from './integrations/whatsapp/whatsappClient.js';
 import { whatsappWebhookHandler } from './integrations/whatsapp/whatsappWebhook.js';
 import { ivrController } from './controllers/ivrController.js';
+import { ivrService } from './integrations/ivr/ivrService.js';
+import { queueSimulatorEngine } from './intelligence/queueSimulatorEngine.js';
 
 describe('Phase 03 — Intelligence, Advanced Analytics & Enterprise Automation Post-Audit Tests', () => {
   describe('1. Intelligent Waiting-Time Prediction Math & Edge Cases', () => {
@@ -424,6 +426,57 @@ describe('Phase 03 — Intelligence, Advanced Analytics & Enterprise Automation 
       assert.strictEqual(worker2Result, false); // Blocked
       assert.strictEqual(eventsInserted, 1); // Exactly 1 event inserted!
       assert.strictEqual(ticketStatus, QueueTicketStatus.NO_SHOW);
+    });
+  });
+
+  describe('10. Queue What-If Simulator & Outbound English/Kannada IVR', () => {
+    it('should compute non-destructive queue simulation metrics and optimization comparison', () => {
+      const sim = queueSimulatorEngine.runSimulation({
+        arrivalRatePerHour: 30,
+        countersCount: 2,
+        avgServiceMinutes: 10,
+        staffCount: 2,
+        appointmentVolume: 60,
+        walkInVolume: 80,
+        priorityPercent: 15,
+        noShowPercent: 10,
+        operatingHours: 8,
+      });
+
+      assert.strictEqual(sim.isSimulation, true);
+      assert.strictEqual(sim.label, 'SIMULATION_DATA');
+      assert.ok(sim.summary.expectedWaitMinutes >= 1);
+      assert.ok(sim.summary.recommendedStaffCount >= 2);
+      assert.strictEqual(sim.hourlyProfile.length, 8);
+      assert.ok(sim.comparison.optimizedCounters >= sim.summary.effectiveCounters);
+    });
+
+    it('should generate English and Kannada outbound IVR TwiML safely in simulator mode', async () => {
+      const enCall = await ivrService.sendOutboundCall({
+        to: '+919988776655',
+        language: 'en',
+        eventType: 'TOKEN_CALL',
+        ticketNumber: 'A-105',
+        counterName: 'Counter 2',
+        forceSandbox: true,
+      });
+      assert.strictEqual(enCall.success, true);
+      assert.strictEqual(enCall.isSimulated, true);
+      assert.strictEqual(enCall.status, 'simulated');
+      assert.ok(enCall.twimlXml.includes('Polly.Aditi'));
+      assert.ok(enCall.twimlXml.includes('A-105'));
+
+      const knCall = await ivrService.sendOutboundCall({
+        to: '+919988776655',
+        language: 'kn',
+        eventType: 'APPOINTMENT_CONFIRMATION',
+        appointmentTime: '10:30 AM',
+        forceSandbox: true,
+      });
+      assert.strictEqual(knCall.success, true);
+      assert.strictEqual(knCall.isSimulated, true);
+      assert.ok(knCall.twimlXml.includes('Google.kn-IN-Standard-A'));
+      assert.ok(knCall.twimlXml.includes('kn-IN'));
     });
   });
 });

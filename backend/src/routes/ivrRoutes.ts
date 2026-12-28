@@ -15,6 +15,9 @@ router.all('/gather-token', (req, res) => ivrController.handleGatherToken(req, r
 router.use(authenticate);
 
 router.post('/simulate', (req, res) => ivrController.simulate(req, res));
+router.post('/call', requireRole([UserRole.ADMIN, UserRole.BRANCH_MANAGER, UserRole.STAFF]), (req, res) =>
+  ivrController.initiateOutboundCall(req, res)
+);
 
 // Settings require Admin or Branch Manager
 router.get('/settings', requireRole([UserRole.ADMIN, UserRole.BRANCH_MANAGER]), (req, res) =>

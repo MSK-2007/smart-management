@@ -272,6 +272,39 @@ export class AutomationService {
     if (error) throw error;
     return data || [];
   }
+
+  /**
+   * Executes scheduled no-show and queue-timeout sweeps across all active branches.
+   */
+  public async runScheduledBranchSweeps(): Promise<{
+    branchesProcessed: number;
+    noShowAffected: number;
+    queueTimeoutAffected: number;
+  }> {
+    const { data: branches, error } = await supabaseAdmin
+      .from('branches')
+      .select('id, organization_id, organizations!inner(is_active)')
+      .eq('is_active', true)
+      .eq('organizations.is_active', true);
+
+    if (error) throw error;
+
+    let noShowAffected = 0;
+    let queueTimeoutAffected = 0;
+
+    for (const br of branches || []) {
+      const ns = await this.runNoShowSweep(br.organization_id, br.id, 15);
+      const qt = await this.runQueueTimeoutSweep(br.organization_id, br.id, 10);
+      noShowAffected += ns.itemsAffected;
+      queueTimeoutAffected += qt.itemsAffected;
+    }
+
+    return {
+      branchesProcessed: (branches || []).length,
+      noShowAffected,
+      queueTimeoutAffected,
+    };
+  }
 }
 
 export const automationService = new AutomationService();
