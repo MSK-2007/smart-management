@@ -10,7 +10,7 @@
   "crons": [
     {
       "path": "/api/v1/automation/cron",
-      "schedule": "*/15 * * * *"
+      "schedule": "0 0 * * *"
     }
   ]
 }
